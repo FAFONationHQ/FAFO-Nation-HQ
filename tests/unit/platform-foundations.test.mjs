@@ -31,6 +31,7 @@ test("module manifest validates stable identity, compatibility, and dependency m
       package: "@nrdc/commerce-payments",
       source: "packages/commerce-payments",
     },
+    justificationRef: "decision://commerce/payment-attempts",
     capabilities: ["commerce.payment-attempts"],
     dependencies: {
       required: ["commerce-checkout"],

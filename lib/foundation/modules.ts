@@ -21,6 +21,7 @@ export type ModuleManifestV1 = Readonly<{
     package: string;
     source: string;
   }>;
+  justificationRef: string;
   capabilities: readonly CapabilityId[];
   dependencies?: Readonly<{
     required?: readonly ModuleId[];
@@ -76,6 +77,9 @@ export function defineModuleManifest(input: ModuleManifestV1): ModuleManifestV1 
   }
   if (!input.owner.organization.trim() || !input.owner.package.trim() || !input.owner.source.trim()) {
     throw new ModuleCompositionError(`Module ${input.id} must declare owner, package, and source.`);
+  }
+  if (!input.justificationRef.trim()) {
+    throw new ModuleCompositionError(`Module ${input.id} must reference its approved justification.`);
   }
   if (!input.compatibility.platform.trim()) {
     throw new ModuleCompositionError(`Module ${input.id} must declare platform compatibility.`);
