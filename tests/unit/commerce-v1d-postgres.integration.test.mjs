@@ -10,6 +10,7 @@ const prisma = new PrismaClient();
 const db = new PrismaCommerceAdapter(prisma);
 const expectedDatabase = process.env.COMMERCE_TEST_DATABASE
   ?? "fafo_foundation_commerce_v1d_test";
+const expectedDatabaseUser = process.env.COMMERCE_TEST_DATABASE_USER ?? "fafo_v1d_test";
 const prefix = `v1d-postgres-${process.pid}`;
 const id = (name) => `${prefix}-${name}`;
 const tenantA = id("tenant-a");
@@ -95,7 +96,7 @@ beforeAll(async () => {
     "SELECT current_database() AS database, current_user AS user",
   );
   assert.equal(identity[0].database, expectedDatabase);
-  assert.equal(identity[0].user, "fafo_v1d_test");
+  assert.equal(identity[0].user, expectedDatabaseUser);
 });
 
 afterAll(async () => {
