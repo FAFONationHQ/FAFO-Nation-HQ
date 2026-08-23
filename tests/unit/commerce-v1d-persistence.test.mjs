@@ -1,29 +1,155 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { CommerceApplicationService, InMemoryCommerceRepository, PersistenceConflictError } from "../../lib/foundation/commerce/index.ts";
 
-const cart = (version = 1) => ({ id: "cart-1", version, snapshot: { owner: "guest", priceMinor: 2500, currency: "CAD" } });
+import {
+  CommerceApplicationService,
+  InMemoryCommerceRepository,
+  PersistenceConflictError,
+} from "../../lib/foundation/commerce/index.ts";
 
-test("persistent cart contract rejects stale writers and survives a new repository instance", () => {
-  const store = new InMemoryCommerceRepository(); const initial = store.saveCart(cart()); const updated = store.saveCart({ ...initial, snapshot: { ...initial.snapshot, quantity: 2 } }, initial.version);
-  assert.equal(updated.version, 2); assert.throws(() => store.saveCart(cart(), 1), (error) => error instanceof PersistenceConflictError && error.code === "STALE_VERSION");
-  const restarted = new InMemoryCommerceRepository(); restarted.carts.set(updated.id, updated); assert.deepEqual(restarted.getCart("cart-1"), updated);
+const tenantId = "tenant-a";
+const cart = (version = 1, tenant = tenantId) => ({
+  tenantId: tenant,
+  id: "cart-1",
+  version,
+  snapshot: { owner: "guest", priceMinor: 2500, currency: "CAD" },
+});
+const event = (name, transactionId, sequence = 1, tenant = tenantId) => ({
+  eventId: name,
+  eventType: "commerce.order.submitted",
+  eventVersion: 1,
+  occurredAt: "2026-08-23T00:00:00.000Z",
+  sourceModule: "commerce-orders",
+  scope: { kind: "TENANT", tenantId: tenant },
+  resource: { type: "ORDER", id: transactionId },
+  correlationId: "correlation-1",
+  severity: "GENERAL",
+  classification: "DOMAIN",
+  metadata: {},
+  provenance: { kind: "SYSTEM" },
+  transactionId,
+  sequence,
 });
 
-test("persistent idempotency returns the same request and rejects conflicting reuse after restart", () => {
-  const store = new InMemoryCommerceRepository(); const first = store.claimIdempotency({ key: "capture-1", operation: "PAYMENT_CAPTURE", fingerprint: "order-1", state: "COMPLETED", result: { payment: "CAPTURED" } });
-  assert.equal(store.claimIdempotency({ ...first }).result.payment, "CAPTURED"); assert.throws(() => store.claimIdempotency({ ...first, fingerprint: "order-2" }), PersistenceConflictError);
+test("persistent cart contract rejects stale writers, restarts, and cross-tenant reads", () => {
+  const store = new InMemoryCommerceRepository();
+  const initial = store.saveCart(cart());
+  const updated = store.saveCart(
+    { ...initial, snapshot: { ...initial.snapshot, quantity: 2 } },
+    initial.version,
+  );
+  assert.equal(updated.version, 2);
+  assert.throws(
+    () => store.saveCart(cart(), 1),
+    (error) => error instanceof PersistenceConflictError && error.code === "STALE_VERSION",
+  );
+  assert.equal(store.getCart("tenant-b", "cart-1"), null);
+
+  const restarted = new InMemoryCommerceRepository();
+  for (const [key, value] of store.carts) restarted.carts.set(key, value);
+  assert.deepEqual(restarted.getCart(tenantId, "cart-1"), updated);
+});
+
+test("persistent idempotency is tenant scoped and rejects conflicting reuse after restart", () => {
+  const store = new InMemoryCommerceRepository();
+  const first = store.claimIdempotency({
+    tenantId,
+    key: "capture-1",
+    operation: "PAYMENT_CAPTURE",
+    fingerprint: "order-1",
+    state: "COMPLETED",
+    result: { payment: "CAPTURED" },
+  });
+  assert.equal(store.claimIdempotency({ ...first }).result.payment, "CAPTURED");
+  assert.throws(
+    () => store.claimIdempotency({ ...first, fingerprint: "order-2" }),
+    PersistenceConflictError,
+  );
+  assert.equal(store.claimIdempotency({ ...first, tenantId: "tenant-b" }).tenantId, "tenant-b");
 });
 
 test("atomic application order write rolls back transaction, event, and idempotency on failure", () => {
-  const store = new InMemoryCommerceRepository(); const service = new CommerceApplicationService(store);
-  assert.throws(() => store.transaction(() => { service.saveOrderAtomically({ id: "order-1", version: 1, snapshot: { title: "Original", configuration: "build-v1" } }, { id: "event-1", transactionId: "order-1", sequence: 1, type: "ORDER_SUBMITTED" }, { key: "order-key", operation: "ORDER_CREATE", fingerprint: "cart-1", state: "COMPLETED" }); throw new Error("injected write failure"); }));
-  assert.equal(store.getTransaction("order-1"), null); assert.deepEqual(store.events("order-1"), []); assert.equal(store.claimIdempotency({ key: "order-key", operation: "ORDER_CREATE", fingerprint: "cart-1", state: "COMPLETED" }).state, "COMPLETED");
+  const store = new InMemoryCommerceRepository();
+  const service = new CommerceApplicationService(store);
+  assert.throws(() => store.transaction(() => {
+    service.saveOrderAtomically(
+      {
+        tenantId,
+        id: "order-1",
+        version: 1,
+        snapshot: { title: "Original", configuration: "build-v1" },
+      },
+      event("event-1", "order-1"),
+      {
+        tenantId,
+        key: "order-key",
+        operation: "ORDER_CREATE",
+        fingerprint: "cart-1",
+        state: "COMPLETED",
+      },
+    );
+    throw new Error("injected write failure");
+  }));
+  assert.equal(store.getTransaction(tenantId, "order-1"), null);
+  assert.deepEqual(store.events(tenantId, "order-1"), []);
+  assert.equal(store.claimIdempotency({
+    tenantId,
+    key: "order-key",
+    operation: "ORDER_CREATE",
+    fingerprint: "cart-1",
+    state: "COMPLETED",
+  }).state, "COMPLETED");
+});
+
+test("atomic order writes reject mixed tenant scope before persistence", () => {
+  const store = new InMemoryCommerceRepository();
+  const service = new CommerceApplicationService(store);
+  assert.throws(
+    () => service.saveOrderAtomically(
+      { tenantId, id: "order-1", version: 1, snapshot: {} },
+      event("event-1", "order-1", 1, "tenant-b"),
+      {
+        tenantId,
+        key: "order-key",
+        operation: "ORDER_CREATE",
+        fingerprint: "cart-1",
+        state: "COMPLETED",
+      },
+    ),
+    (error) => error instanceof PersistenceConflictError
+      && error.code === "TENANT_SCOPE_MISMATCH",
+  );
 });
 
 test("durable events, manual review, and immutable order snapshots reconstruct after restart", () => {
-  const store = new InMemoryCommerceRepository(); store.saveTransaction({ id: "order-1", version: 1, snapshot: { title: "Original tee", priceMinor: 2500, configuration: { reference: "build-v1", summary: "approved" }, payment: "CAPTURED", production: "IN_PRODUCTION" } });
-  store.appendEvent({ id: "event-1", transactionId: "order-1", sequence: 1, type: "PAYMENT_CAPTURED" }); store.saveReview({ id: "review-1", transactionId: "order-1", reason: "provider outcome unknown", status: "OPEN", operatorActionRequired: true });
-  const restarted = new InMemoryCommerceRepository(); for (const [key, value] of store.transactions) restarted.transactions.set(key, value); for (const [key, value] of store.audit) restarted.audit.set(key, value); for (const [key, value] of store.review) restarted.review.set(key, value);
-  assert.equal(restarted.getTransaction("order-1").snapshot.title, "Original tee"); assert.equal(restarted.events("order-1")[0].type, "PAYMENT_CAPTURED"); assert.equal(restarted.reviews("order-1")[0].operatorActionRequired, true);
+  const store = new InMemoryCommerceRepository();
+  store.saveTransaction({
+    tenantId,
+    id: "order-1",
+    version: 1,
+    snapshot: {
+      title: "Original tee",
+      priceMinor: 2500,
+      configuration: { reference: "build-v1", summary: "approved" },
+      payment: "CAPTURED",
+      production: "IN_PRODUCTION",
+    },
+  });
+  store.appendEvent(event("event-1", "order-1"));
+  store.saveReview({
+    tenantId,
+    id: "review-1",
+    transactionId: "order-1",
+    reason: "provider outcome unknown",
+    status: "OPEN",
+    operatorActionRequired: true,
+  });
+
+  const restarted = new InMemoryCommerceRepository();
+  for (const [key, value] of store.transactions) restarted.transactions.set(key, value);
+  for (const [key, value] of store.audit) restarted.audit.set(key, value);
+  for (const [key, value] of store.review) restarted.review.set(key, value);
+  assert.equal(restarted.getTransaction(tenantId, "order-1").snapshot.title, "Original tee");
+  assert.equal(restarted.events(tenantId, "order-1")[0].eventType, "commerce.order.submitted");
+  assert.equal(restarted.reviews(tenantId, "order-1")[0].operatorActionRequired, true);
 });

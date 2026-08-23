@@ -22,6 +22,7 @@ model User {
 }
 
 model CommerceCart {
+  tenantId  String
   id        String   @id
   ownerKind String
   ownerRef  String
@@ -31,24 +32,27 @@ model CommerceCart {
   createdAt DateTime
   updatedAt DateTime
 
-  @@index([ownerKind, ownerRef])
+  @@index([tenantId, ownerKind, ownerRef])
 }
 
 model CommerceCheckoutSession {
+  tenantId       String
   id             String   @id
   cartId         String
   cartVersion    Int
   state          String
-  idempotencyKey String   @unique
+  idempotencyKey String
   readiness      Json
   expiresAt      DateTime
   createdAt      DateTime
   updatedAt      DateTime
 
-  @@index([cartId, cartVersion])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, cartId, cartVersion])
 }
 
 model CommerceOrder {
+  tenantId         String
   id               String              @id
   checkoutId       String
   cartVersion      Int
@@ -64,61 +68,78 @@ model CommerceOrder {
   updatedAt        DateTime
   items            CommerceOrderItem[]
 
-  @@index([checkoutId])
-  @@index([orderState])
+  @@index([tenantId, checkoutId])
+  @@index([tenantId, orderState])
 }
 
 model CommerceOrderItem {
+  tenantId String
   id       String        @id
   orderId  String
   snapshot Json
   order    CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
-  @@index([orderId])
+  @@index([tenantId, orderId])
 }
 
 model CommerceOperation {
+  tenantId       String
   id             String   @id
   orderId        String
   kind           String
   provider       String?
   providerRef    String?
   state          String
-  idempotencyKey String   @unique
+  idempotencyKey String
   reconciliation String
   version        Int
   diagnostic     Json?
   createdAt      DateTime
   updatedAt      DateTime
 
-  @@index([orderId, kind])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, orderId, kind])
 }
 
 model CommerceEvent {
-  id            String   @id
-  orderId       String?
-  operationId   String?
-  eventType     String
-  correlationId String?
-  sequence      Int
-  occurredAt    DateTime
-  payload       Json?
+  tenantId       String
+  id             String   @id
+  orderId        String?
+  operationId    String?
+  eventType      String
+  eventVersion   Int
+  sourceModule   String
+  resourceType   String
+  resourceId     String
+  correlationId  String
+  causationId    String?
+  severity       String
+  classification String
+  sequence       Int
+  occurredAt     DateTime
+  provenance     Json
+  payload        Json?
 
   @@unique([operationId, id])
-  @@index([orderId, occurredAt])
+  @@index([tenantId, orderId, occurredAt])
+  @@index([tenantId, sourceModule, severity, occurredAt])
 }
 
 model CommerceIdempotency {
-  key         String   @id
+  tenantId    String
+  key         String
   operation   String
   fingerprint String
   result      Json?
   state       String
   createdAt   DateTime
   updatedAt   DateTime
+
+  @@id([tenantId, key])
 }
 
 model CommerceManualReview {
+  tenantId               String
   id                     String   @id
   orderId                String
   operationId            String?
@@ -130,5 +151,64 @@ model CommerceManualReview {
   createdAt              DateTime
   updatedAt              DateTime
 
-  @@index([orderId, status])
+  @@index([tenantId, orderId, status])
+}
+
+model CommercePayment {
+  tenantId   String
+  id         String                   @id
+  checkoutId String
+  orderId    String?
+  state      String
+  createdAt  DateTime
+  updatedAt  DateTime
+  attempts   CommercePaymentAttempt[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, checkoutId])
+  @@index([tenantId, orderId])
+}
+
+model CommercePaymentAttempt {
+  tenantId          String
+  id                String          @id
+  paymentId         String
+  checkoutId        String
+  orderId           String?
+  operationId       String?
+  sequence          Int
+  provider          String
+  method            String
+  origin            String
+  previousAttemptId String?
+  state             String
+  providerRef       String?
+  idempotencyKey    String
+  reconciliation    String
+  createdAt         DateTime
+  updatedAt         DateTime
+  payment           CommercePayment @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, paymentId, sequence])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, checkoutId])
+  @@index([tenantId, orderId])
+}
+
+model PlatformModuleConfiguration {
+  id               String   @id
+  scopeKey         String
+  tenantId         String?
+  environment      String
+  moduleId         String
+  enabled          Boolean
+  version          Int
+  configuration    Json
+  secretReferences Json
+  createdAt        DateTime
+  updatedAt        DateTime
+
+  @@unique([scopeKey, environment, moduleId])
+  @@index([tenantId, environment])
+  @@index([moduleId, environment])
 }

@@ -68,6 +68,21 @@ export const ORDER_STATES = ["DRAFT", "SUBMITTED", "CONFIRMED", "PROCESSING", "C
 export type OrderState = typeof ORDER_STATES[number];
 export const PAYMENT_STATES = ["PENDING", "REQUIRES_ACTION", "AUTHORIZED", "CAPTURED", "FAILED", "CANCELLED", "PARTIALLY_REFUNDED", "REFUNDED"] as const;
 export type PaymentState = typeof PAYMENT_STATES[number];
+export const PAYMENT_ATTEMPT_STATES = [
+  "CREATED",
+  "ATTEMPTED",
+  "REQUIRES_ACTION",
+  "AUTHORIZED",
+  "CAPTURE_REQUESTED",
+  "CAPTURED",
+  "DECLINED",
+  "TECHNICAL_FAILURE",
+  "UNKNOWN",
+  "CANCELLED",
+] as const;
+export type PaymentAttemptState = typeof PAYMENT_ATTEMPT_STATES[number];
+export type PaymentAttemptOrigin = "INITIAL" | "METHOD_SWITCH" | "RETRY";
+export type PaymentMethodId = string;
 export const FULFILLMENT_STATES = ["NOT_REQUESTED", "QUEUED", "SUBMITTING", "ACCEPTED", "IN_PROGRESS", "COMPLETED", "FAILED", "CANCELLED"] as const;
 export type FulfillmentState = typeof FULFILLMENT_STATES[number];
 export const PRODUCTION_STATES = ["NOT_REQUIRED", "WAITING", "PRE_PRODUCTION", "IN_PRODUCTION", "COMPLETE", "BLOCKED", "FAILED", "CANCELLED"] as const;
@@ -79,6 +94,7 @@ const transitions = {
   checkout: { OPEN: ["VALIDATING", "EXPIRED", "FAILED"], VALIDATING: ["READY", "FAILED", "EXPIRED"], READY: ["SUBMITTING", "EXPIRED"], SUBMITTING: ["COMPLETED", "FAILED"], COMPLETED: [], EXPIRED: [], FAILED: [] },
   order: { DRAFT: ["SUBMITTED", "CANCELLED"], SUBMITTED: ["CONFIRMED", "FAILED", "CANCELLED"], CONFIRMED: ["PROCESSING", "CANCELLED"], PROCESSING: ["COMPLETED", "CANCELLED", "FAILED"], COMPLETED: [], CANCELLED: [], FAILED: [] },
   payment: { PENDING: ["REQUIRES_ACTION", "AUTHORIZED", "CAPTURED", "FAILED", "CANCELLED"], REQUIRES_ACTION: ["AUTHORIZED", "CAPTURED", "FAILED", "CANCELLED"], AUTHORIZED: ["CAPTURED", "FAILED", "CANCELLED"], CAPTURED: ["PARTIALLY_REFUNDED", "REFUNDED"], FAILED: [], CANCELLED: [], PARTIALLY_REFUNDED: ["PARTIALLY_REFUNDED", "REFUNDED"], REFUNDED: [] },
+  paymentAttempt: { CREATED: ["ATTEMPTED", "CANCELLED"], ATTEMPTED: ["REQUIRES_ACTION", "AUTHORIZED", "CAPTURE_REQUESTED", "CAPTURED", "DECLINED", "TECHNICAL_FAILURE", "UNKNOWN", "CANCELLED"], REQUIRES_ACTION: ["ATTEMPTED", "AUTHORIZED", "CAPTURE_REQUESTED", "CAPTURED", "DECLINED", "TECHNICAL_FAILURE", "UNKNOWN", "CANCELLED"], AUTHORIZED: ["CAPTURE_REQUESTED", "CAPTURED", "UNKNOWN", "CANCELLED"], CAPTURE_REQUESTED: ["CAPTURED", "DECLINED", "TECHNICAL_FAILURE", "UNKNOWN"], CAPTURED: [], DECLINED: [], TECHNICAL_FAILURE: [], UNKNOWN: ["AUTHORIZED", "CAPTURED", "DECLINED", "TECHNICAL_FAILURE"], CANCELLED: [] },
   fulfillment: { NOT_REQUESTED: ["QUEUED", "CANCELLED"], QUEUED: ["SUBMITTING", "FAILED", "CANCELLED"], SUBMITTING: ["ACCEPTED", "FAILED", "CANCELLED"], ACCEPTED: ["IN_PROGRESS", "COMPLETED", "FAILED", "CANCELLED"], IN_PROGRESS: ["COMPLETED", "FAILED", "CANCELLED"], COMPLETED: [], FAILED: [], CANCELLED: [] },
   production: { NOT_REQUIRED: [], WAITING: ["PRE_PRODUCTION", "BLOCKED", "FAILED", "CANCELLED"], PRE_PRODUCTION: ["IN_PRODUCTION", "BLOCKED", "FAILED", "CANCELLED"], IN_PRODUCTION: ["COMPLETE", "BLOCKED", "FAILED", "CANCELLED"], COMPLETE: [], BLOCKED: ["PRE_PRODUCTION", "FAILED", "CANCELLED"], FAILED: [], CANCELLED: [] },
   shipment: { NOT_REQUIRED: [], NOT_SHIPPED: ["PREPARING", "CANCELLED"], PREPARING: ["LABEL_CREATED", "SHIPPED", "CANCELLED"], LABEL_CREATED: ["SHIPPED", "CANCELLED"], SHIPPED: ["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "EXCEPTION", "LOST", "RETURNED"], IN_TRANSIT: ["OUT_FOR_DELIVERY", "DELIVERED", "EXCEPTION", "LOST", "RETURNED"], OUT_FOR_DELIVERY: ["DELIVERED", "EXCEPTION"], DELIVERED: ["RETURNED"], EXCEPTION: ["IN_TRANSIT", "RETURNED", "LOST"], RETURNED: [], LOST: [], CANCELLED: [] },
@@ -88,12 +104,89 @@ function allowed<T extends string>(map: TransitionMap, from: T, to: T) { return 
 export const checkoutTransitionIsAllowed = (from: CheckoutState, to: CheckoutState) => allowed(transitions.checkout, from, to);
 export const orderTransitionIsAllowed = (from: OrderState, to: OrderState) => allowed(transitions.order, from, to);
 export const paymentTransitionIsAllowed = (from: PaymentState, to: PaymentState) => allowed(transitions.payment, from, to);
+export const paymentAttemptTransitionIsAllowed = (from: PaymentAttemptState, to: PaymentAttemptState) => allowed(transitions.paymentAttempt, from, to);
 export const fulfillmentTransitionIsAllowed = (from: FulfillmentState, to: FulfillmentState) => allowed(transitions.fulfillment, from, to);
 export const productionTransitionIsAllowed = (from: ProductionState, to: ProductionState) => allowed(transitions.production, from, to);
 export const shipmentTransitionIsAllowed = (from: ShipmentState, to: ShipmentState) => allowed(transitions.shipment, from, to);
 
 export type CheckoutSession = Readonly<{ id: CommerceIdentifier<"CheckoutSessionId">; cartId: CommerceIdentifier<"CartId">; state: CheckoutState; idempotencyKey: CommerceIdentifier<"IdempotencyKey">; expiresAt: string }>;
 export function transitionCheckout(session: CheckoutSession, to: CheckoutState): CheckoutSession { if (!checkoutTransitionIsAllowed(session.state, to)) throw new CommerceDomainError("INVALID_STATE_TRANSITION", `Cannot transition checkout from ${session.state} to ${to}.`); return Object.freeze({ ...session, state: to }); }
+export type LogicalPayment = Readonly<{
+  id: CommerceIdentifier<"PaymentId">;
+  checkoutId: CommerceIdentifier<"CheckoutSessionId">;
+  state: PaymentState | "UNKNOWN";
+}>;
+export function createLogicalPayment(input: {
+  id: string;
+  checkoutId: string;
+}): LogicalPayment {
+  return Object.freeze({
+    id: paymentId(input.id),
+    checkoutId: checkoutSessionId(input.checkoutId),
+    state: "PENDING",
+  });
+}
+export type PaymentAttempt = Readonly<{
+  id: CommerceIdentifier<"PaymentAttemptId">;
+  paymentId: CommerceIdentifier<"PaymentId">;
+  checkoutId: CommerceIdentifier<"CheckoutSessionId">;
+  sequence: number;
+  provider: string;
+  method: PaymentMethodId;
+  origin: PaymentAttemptOrigin;
+  previousAttemptId?: CommerceIdentifier<"PaymentAttemptId">;
+  state: PaymentAttemptState;
+  idempotencyKey: CommerceIdentifier<"IdempotencyKey">;
+}>;
+export function createPaymentAttempt(input: {
+  id: string;
+  payment: LogicalPayment;
+  sequence: number;
+  provider: string;
+  method: PaymentMethodId;
+  origin: PaymentAttemptOrigin;
+  previousAttemptId?: string;
+  idempotencyKey: string;
+}): PaymentAttempt {
+  if (!Number.isSafeInteger(input.sequence) || input.sequence < 1) {
+    throw new CommerceDomainError("VALIDATION_FAILURE", "Payment attempt sequence is invalid.");
+  }
+  if (!input.provider.trim() || !input.method.trim()) {
+    throw new CommerceDomainError("VALIDATION_FAILURE", "Payment provider and method are required.");
+  }
+  if (input.origin === "INITIAL" && input.previousAttemptId) {
+    throw new CommerceDomainError("VALIDATION_FAILURE", "An initial payment attempt cannot replace another attempt.");
+  }
+  if (input.origin === "METHOD_SWITCH" && !input.previousAttemptId) {
+    throw new CommerceDomainError("VALIDATION_FAILURE", "A method switch must reference the previous attempt.");
+  }
+  return Object.freeze({
+    id: paymentAttemptId(input.id),
+    paymentId: input.payment.id,
+    checkoutId: input.payment.checkoutId,
+    sequence: input.sequence,
+    provider: input.provider.trim(),
+    method: input.method.trim(),
+    origin: input.origin,
+    previousAttemptId: input.previousAttemptId
+      ? paymentAttemptId(input.previousAttemptId)
+      : undefined,
+    state: "CREATED",
+    idempotencyKey: idempotencyKey(input.idempotencyKey),
+  });
+}
+export function transitionPaymentAttempt(
+  attempt: PaymentAttempt,
+  to: PaymentAttemptState,
+): PaymentAttempt {
+  if (!paymentAttemptTransitionIsAllowed(attempt.state, to)) {
+    throw new CommerceDomainError(
+      "INVALID_STATE_TRANSITION",
+      `Cannot transition payment attempt from ${attempt.state} to ${to}.`,
+    );
+  }
+  return Object.freeze({ ...attempt, state: to });
+}
 export type OrderItem = Readonly<{ id: CommerceIdentifier<"OrderItemId">; snapshot: CommercialItemSnapshot; lineTotal: Money }>;
 export function createOrderItem(id: string, snapshot: CommercialItemSnapshot): OrderItem { const stable = commercialItemSnapshot(snapshot); const total = createMoney(stable.unitPrice.minorUnits * stable.quantity, stable.unitPrice.currency); if (!total) throw new CommerceDomainError("VALIDATION_FAILURE", "Line total is invalid."); return Object.freeze({ id: orderItemId(id), snapshot: stable, lineTotal: total }); }
 export type Order = Readonly<{ id: CommerceIdentifier<"OrderId">; owner: CustomerReference; state: OrderState; items: readonly OrderItem[] }>;
