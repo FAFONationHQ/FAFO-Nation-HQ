@@ -471,6 +471,8 @@ export class PrismaCommerceAdapter {
           sequence: event.sequence,
           occurredAt: new Date(event.occurredAt),
           provenance: json(event.provenance),
+          metadata: json(event.metadata),
+          restrictedContextRef: event.restrictedContextRef,
           payload: event.payload ? json(event.payload) : undefined,
         },
       });
@@ -565,6 +567,38 @@ export class PrismaCommerceAdapter {
         state: saved.state,
       });
     }
+  }
+
+  async getPayment(tenantId: string, id: string): Promise<PrismaPayment | null> {
+    const saved = await this.client.commercePayment.findFirst({ where: { tenantId, id } });
+    return saved ? Object.freeze({
+      tenantId: saved.tenantId,
+      id: saved.id,
+      checkoutId: saved.checkoutId,
+      orderId: saved.orderId ?? undefined,
+      state: saved.state,
+    }) : null;
+  }
+
+  async getPaymentAttempt(tenantId: string, id: string): Promise<PrismaPaymentAttempt | null> {
+    const saved = await this.client.commercePaymentAttempt.findFirst({ where: { tenantId, id } });
+    return saved ? Object.freeze({
+      tenantId: saved.tenantId,
+      id: saved.id,
+      paymentId: saved.paymentId,
+      checkoutId: saved.checkoutId,
+      orderId: saved.orderId ?? undefined,
+      operationId: saved.operationId ?? undefined,
+      sequence: saved.sequence,
+      provider: saved.provider,
+      method: saved.method,
+      origin: saved.origin as PrismaPaymentAttempt["origin"],
+      previousAttemptId: saved.previousAttemptId ?? undefined,
+      state: saved.state,
+      providerRef: saved.providerRef ?? undefined,
+      idempotencyKey: saved.idempotencyKey,
+      reconciliation: saved.reconciliation,
+    }) : null;
   }
 
   async createPaymentAttempt(
@@ -823,7 +857,7 @@ export class PrismaCommerceAdapter {
           disposition = "IGNORED_UNMAPPED";
         } else if (
           attempt.providerOccurredAt
-          && input.providerOccurredAt.getTime() <= attempt.providerOccurredAt.getTime()
+          && input.providerOccurredAt.getTime() < attempt.providerOccurredAt.getTime()
         ) {
           disposition = "IGNORED_STALE";
         } else if (

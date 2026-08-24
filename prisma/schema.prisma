@@ -118,11 +118,51 @@ model CommerceEvent {
   sequence       Int
   occurredAt     DateTime
   provenance     Json
+  metadata       Json
+  restrictedContextRef String?
   payload        Json?
 
   @@unique([operationId, id])
   @@index([tenantId, orderId, occurredAt])
   @@index([tenantId, sourceModule, severity, occurredAt])
+}
+
+model PlatformModuleHealth {
+  id                       String   @id
+  scopeKey                 String
+  tenantId                 String?
+  moduleId                 String
+  state                    String
+  reasonCode               String?
+  initiatedBy              String
+  changedAt                DateTime
+  recoveryOutcome          String?
+  recoveryValidatedAt      DateTime?
+  recoveryValidatorRef     String?
+  version                  Int
+  createdAt                DateTime
+  updatedAt                DateTime
+
+  @@unique([scopeKey, moduleId])
+  @@index([tenantId, moduleId, state])
+}
+
+model PlatformOpsEvent {
+  id                   String   @id
+  sourceEventId        String   @unique
+  sourceModule         String
+  scopeKey             String
+  tenantId             String?
+  severity             String
+  eventType            String
+  caseState             String?
+  restrictedContextRef String?
+  envelope             Json
+  createdAt            DateTime
+  updatedAt            DateTime
+
+  @@index([tenantId, severity, createdAt])
+  @@index([sourceModule, severity, createdAt])
 }
 
 model CommerceIdempotency {

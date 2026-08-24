@@ -151,6 +151,11 @@ export type ModuleHealthSnapshot = Readonly<{
   }>;
 }>;
 
+export interface ModuleHealthRepository {
+  current(moduleId: ModuleId, tenantId?: string): Promise<ModuleHealthSnapshot>;
+  transition(next: ModuleHealthSnapshot): Promise<ModuleHealthSnapshot>;
+}
+
 export function transitionModuleHealth(
   current: ModuleHealthSnapshot,
   next: ModuleHealthSnapshot,

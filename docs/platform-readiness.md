@@ -1,14 +1,14 @@
 # Dynamic Platform Readiness
 
-This document is an implementation-order map, not a description of live functionality. The current site is a statically rendered public application. It has no application database queries, API route handlers, authentication, checkout, administrative interface, or production integrations.
+This document is an implementation-order map, not a claim that foundations are customer-visible. The current public site remains predominantly static and has no customer checkout, authentication, or administrative interface. Server-side Commerce/PostgreSQL foundations and a TEST-only Stripe webhook/runtime boundary exist, but they are not a public production checkout.
 
 ## Repository baseline
 
 - Next.js 16 App Router, React 19, strict TypeScript, and Tailwind CSS 4
-- Prisma CLI and client pinned to 6.19.2, with PostgreSQL configured through `DATABASE_URL`
-- one preliminary `User` model; no migrations, seed data, repositories, or application queries
-- `lib/prisma.ts` supplies a reusable client singleton but is not imported by a page or service
-- `app/api/` contains only `.gitkeep`
+- Prisma CLI and client pinned to 6.19.3, with PostgreSQL configured through `DATABASE_URL`
+- additive Commerce and platform-foundation migrations, plus a Prisma persistence adapter covered against an approved disposable PostgreSQL database
+- `lib/prisma.ts` supplies the server client used by the Commerce runtime composition
+- `app/api/stripe/webhooks` is a signed, TEST-only provider ingestion route; it is not a public payment initiation API
 - FAFO World reads typed static records from `app/fafo-world/deployments.ts`
 - all current authored pages are statically generated
 - CI verifies generation, lint, route integrity, types, and production build without deployment
@@ -42,12 +42,12 @@ Authentication policy and data classification are the first blocking decisions. 
 | Database-backed FAFO World | Static typed prototype | repository/DTO specification | migrations, publication/consent model, admin approval |
 | Public deployment publishing | Static public records | editorial and state-machine design | data model, provenance, admin authorization |
 | Catalog | Static status pages and product artwork | information architecture | product/variant model, business source of truth |
-| Checkout | Not implemented | provider-neutral flow design | catalog/pricing, cart, auth choice, payment decisions |
+| Checkout | Provider-neutral server foundations; no customer route/UI | contract and non-production hardening | catalog/pricing integration, customer flow, authorization and release approval |
 | Fulfillment | Not implemented | provider abstraction design | order ledger, provider decisions, webhook processing |
 | Custom Shop | Informational pages | workflow/state design | identity policy, data model, secure object storage |
 | Media | Informational pages | content schema and templates | rights policy, publishing model, admin authorization |
 | Community | Informational pages | moderation/recognition policy | member identity, privacy, authorization, moderation |
-| Operations/Admin | Not implemented | module/permission specification | authentication, role model, every managed domain |
+| Operations/Admin | Shared durable Ops ingestion and module containment foundation; no admin UI | module/permission specification | authentication, role model, approved operator experience |
 
 ## Server and client boundaries
 
@@ -57,7 +57,11 @@ FAFO World should remain a client rendering island, but its data should move fro
 
 ## Environments and delivery
 
-The only repository environment reference is `DATABASE_URL`; no application feature currently consumes it. Before dynamic work, define separate local, preview, and production data ownership and migration procedures. Preview builds must not automatically point at production data. CI's placeholder database URL supports Prisma generation only and does not establish a database service.
+Commerce server code consumes `DATABASE_URL`; provider runtime also requires explicit TEST-only Stripe configuration. Preview builds must not automatically point at production data. CI's placeholder database URL supports Prisma generation only and does not establish a database service.
+
+## Module configuration status
+
+Module configuration is a schema-and-port foundation only. The repository contains the `PlatformModuleConfiguration` schema, validation contracts, a `ModuleConfigurationRepository` interface, and direct Prisma persistence tests. It intentionally has no runtime repository implementation, runtime consumer, or export operation. Those remain future work until an approved consumer requires them.
 
 ## Implementation gates
 
@@ -71,4 +75,4 @@ The only repository environment reference is `DATABASE_URL`; no application feat
 
 ## Explicitly out of scope at this baseline
 
-No recommendation in this document authorizes schema changes, migrations, database connections, vendor selection, credentials, authentication, payments, uploads, production configuration, or deployment.
+No recommendation in this document authorizes production database use, credential changes, customer payment activation, uploads, production configuration, deployment, or release.

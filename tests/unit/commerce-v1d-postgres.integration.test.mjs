@@ -3,8 +3,15 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, test } from "vitest";
 
 import { PrismaCommerceAdapter } from "../../lib/commerce-prisma-adapter.ts";
+import { createCommerceRuntime } from "../../lib/commerce-runtime.ts";
 import { projectCustomerStatus } from "../../lib/foundation/commerce/core.ts";
 import { PersistenceConflictError } from "../../lib/foundation/commerce/persistence.ts";
+import { createPlatformEvent } from "../../lib/foundation/events.ts";
+import { tenantScope } from "../../lib/foundation/scope.ts";
+import {
+  PrismaModuleHealthRepository,
+  PrismaOpsEventIngestion,
+} from "../../lib/platform-prisma-runtime.ts";
 
 const prisma = new PrismaClient();
 const db = new PrismaCommerceAdapter(prisma);
@@ -34,6 +41,7 @@ const event = (
   severity: "GENERAL",
   classification: "DOMAIN",
   metadata: { source: "fake-provider" },
+  restrictedContextRef: id("restricted-context"),
   provenance: { kind: "PROVIDER", reference: "fake-provider" },
   transactionId,
   sequence,
@@ -100,6 +108,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await prisma.platformOpsEvent.deleteMany({ where: { tenantId: { startsWith: prefix } } });
+  await prisma.platformModuleHealth.deleteMany({ where: { tenantId: { startsWith: prefix } } });
   await prisma.platformModuleConfiguration.deleteMany({ where: { id: { startsWith: prefix } } });
   await prisma.commerceProviderEvent.deleteMany({ where: { tenantId: { startsWith: prefix } } });
   await prisma.commercePaymentAttempt.deleteMany({ where: { id: { startsWith: prefix } } });
@@ -188,6 +198,8 @@ test("PostgreSQL order snapshots and order/event/idempotency writes remain atomi
   assert.equal(persistedEvent.resourceType, "ORDER");
   assert.equal(persistedEvent.resourceId, record.id);
   assert.equal(persistedEvent.severity, "GENERAL");
+  assert.deepEqual(persistedEvent.metadata, { source: "fake-provider" });
+  assert.equal(persistedEvent.restrictedContextRef, id("restricted-context"));
 
   const again = await restart.createOrder({
     ...record,
@@ -649,6 +661,168 @@ test("verified provider evidence survives restart, dedupes replay, and cannot re
     ["IGNORED_STALE", "APPLIED", "APPLIED", "FLAGGED_IMPOSSIBLE", "IGNORED_UNMAPPED"],
   );
   await restartedClient.$disconnect();
+});
+
+test("distinct same-second provider events are transition-evaluated while replay and regression stay protected", async () => {
+  const { payment, attempt } = await createStripeAttempt("same-second-provider-events");
+  const occurredAt = "2026-08-23T18:30:10.000Z";
+  const authorized = stripeEvent({
+    name: "same-second-authorized",
+    payment,
+    attempt,
+    occurredAt,
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  });
+  const captured = stripeEvent({
+    name: "same-second-captured",
+    payment,
+    attempt,
+    occurredAt,
+    targetAttemptState: "CAPTURED",
+    targetPaymentState: "CAPTURED",
+  });
+  assert.equal(await db.applyProviderPaymentEvent(authorized), "APPLIED");
+  assert.equal(await db.applyProviderPaymentEvent(captured), "APPLIED");
+  assert.equal(await db.applyProviderPaymentEvent(captured), "DUPLICATE");
+  assert.equal(await db.applyProviderPaymentEvent(stripeEvent({
+    name: "same-second-regression",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:30:09.000Z",
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  })), "IGNORED_STALE");
+  assert.equal((await db.paymentAttempts(tenantA, payment.id))[0].state, "CAPTURED");
+});
+
+test("durable module health enforces validated recovery and shared Ops ingestion", async () => {
+  const health = new PrismaModuleHealthRepository(prisma);
+  const ops = new PrismaOpsEventIngestion(prisma);
+  const moduleId = id("stripe-payments");
+  const initial = await health.current(moduleId, tenantA);
+  assert.equal(initial.state, "ACTIVE");
+  const contained = await health.transition({
+    ...initial,
+    state: "CONTAINED",
+    reasonCode: "SYSTEMIC_FAILURE",
+    changedAt: "2026-08-23T18:40:00.000Z",
+  });
+  assert.equal((await health.current(moduleId, tenantA)).state, "CONTAINED");
+  await assert.rejects(() => health.transition({
+    ...contained,
+    state: "ACTIVE",
+    initiatedBy: "OPERATOR",
+    changedAt: "2026-08-23T18:41:00.000Z",
+  }));
+  assert.equal((await health.transition({
+    ...contained,
+    state: "ACTIVE",
+    initiatedBy: "OPERATOR",
+    changedAt: "2026-08-23T18:42:00.000Z",
+    recoveryValidation: {
+      outcome: "PASSED",
+      validatedAt: "2026-08-23T18:42:00.000Z",
+      validatorRef: id("recovery-check"),
+    },
+  })).state, "ACTIVE");
+
+  const general = createPlatformEvent({
+    eventId: id("ops-general"),
+    eventType: "commerce.payment.provider_decline",
+    eventVersion: 1,
+    occurredAt: "2026-08-23T18:43:00.000Z",
+    sourceModule: moduleId,
+    scope: tenantScope(tenantA),
+    resource: { type: "PAYMENT_ATTEMPT", id: id("ops-attempt") },
+    correlationId: id("ops-payment"),
+    severity: "GENERAL",
+    classification: "OPERATIONAL",
+    metadata: { provider: "stripe" },
+    provenance: { kind: "SYSTEM" },
+  });
+  assert.equal(await ops.ingest(general), null);
+  const redFlag = createPlatformEvent({
+    ...general,
+    eventId: id("ops-red-flag"),
+    severity: "RED_FLAG",
+    restrictedContextRef: id("ops-restricted-context"),
+  });
+  const opened = await ops.ingest(redFlag);
+  assert.equal(opened.state, "OPEN");
+  assert.equal(opened.restrictedContextRef, id("ops-restricted-context"));
+  assert.equal((await prisma.platformOpsEvent.findMany({
+    where: { tenantId: tenantA },
+    orderBy: { createdAt: "asc" },
+  })).length >= 2, true);
+});
+
+test("application webhook runtime contains Stripe and opens Code Red on impossible evidence", async () => {
+  const { payment, attempt } = await createStripeAttempt("runtime-impossible-transition");
+  assert.equal(await db.applyProviderPaymentEvent(stripeEvent({
+    name: "runtime-authorized",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:50:00.000Z",
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  })), "APPLIED");
+  assert.equal(await db.applyProviderPaymentEvent(stripeEvent({
+    name: "runtime-captured",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:50:01.000Z",
+    targetAttemptState: "CAPTURED",
+    targetPaymentState: "CAPTURED",
+  })), "APPLIED");
+
+  const webhookSecret = "whsec_test_runtime_impossible_transition";
+  const runtime = createCommerceRuntime({
+    STRIPE_MODE: "TEST",
+    STRIPE_SECRET_KEY: "sk_test_runtime_impossible_transition",
+    STRIPE_WEBHOOK_SECRET: webhookSecret,
+  }, prisma);
+  const providerEventId = id("runtime-impossible-provider-event");
+  const payload = JSON.stringify({
+    id: providerEventId,
+    object: "event",
+    api_version: null,
+    created: Math.floor(new Date("2026-08-23T18:50:02.000Z").getTime() / 1000),
+    data: {
+      object: {
+        id: attempt.providerRef,
+        object: "payment_intent",
+        metadata: {
+          nrdc_tenant_id: tenantA,
+          nrdc_payment_id: payment.id,
+          nrdc_attempt_id: attempt.id,
+          nrdc_checkout_id: payment.checkoutId,
+        },
+        status: "requires_capture",
+        last_payment_error: null,
+      },
+    },
+    livemode: false,
+    pending_webhooks: 1,
+    request: null,
+    type: "payment_intent.amount_capturable_updated",
+  });
+  const signature = runtime.stripe.gateway.client.webhooks.generateTestHeaderString({
+    payload,
+    secret: webhookSecret,
+  });
+  assert.equal(await runtime.ingestStripeWebhook(payload, signature), "FLAGGED_IMPOSSIBLE");
+  assert.equal(await runtime.ingestStripeWebhook(payload, signature), "DUPLICATE");
+  assert.equal((await runtime.health.current("stripe-payments", tenantA)).state, "CONTAINED");
+  const codeRed = await prisma.platformOpsEvent.findUnique({
+    where: { sourceEventId: `stripe:${providerEventId}:impossible-transition` },
+  });
+  assert.equal(codeRed.severity, "CODE_RED");
+  assert.equal(codeRed.caseState, "OPEN");
+  assert.equal(await prisma.platformOpsEvent.count({
+    where: { sourceEventId: `stripe:${providerEventId}:impossible-transition` },
+  }), 1);
+  assert.equal((await db.getPayment(tenantA, payment.id)).state, "CAPTURED");
 });
 
 test("PayPal authorization and capture evidence reuse the stable authorization reference", async () => {
