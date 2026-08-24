@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run prisma:generate && next build",
     "start": "next start",
     "lint": "eslint",
     "prisma:generate": "prisma generate",
     "check:routes": "node scripts/check-routes.mjs",
     "test:unit": "vitest run",
+    "test:commerce:stripe": "vitest run tests/unit/commerce-v1e-stripe.test.mjs",
+    "test:commerce:postgres": "vitest run --config vitest.postgres.config.ts",
     "test:e2e": "playwright test",
     "test:a11y": "playwright test tests/e2e/accessibility.spec.ts",
     "typecheck": "tsc --noEmit",
@@ -21,7 +23,8 @@
     "maplibre-gl": "^5.6.1",
     "next": "16.3.0",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "stripe": "22.5.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.12.1",
