@@ -414,7 +414,7 @@ test("fake-payment and fake-fulfillment recovery remains idempotent and restart 
   assert.equal((await restarted.reviews(tenantA, record.id))[0].operatorActionRequired, true);
 });
 
-test("logical payment persists multiple provider-neutral attempts without duplicate purchase", async () => {
+test("one logical payment persists Stripe to PayPal switching without duplicate purchase", async () => {
   const payment = await db.createPayment({
     tenantId: tenantA,
     id: id("logical-payment"),
@@ -427,7 +427,7 @@ test("logical payment persists multiple provider-neutral attempts without duplic
     paymentId: payment.id,
     checkoutId: payment.checkoutId,
     sequence: 1,
-    provider: "provider-a",
+    provider: "stripe",
     method: "card",
     origin: "INITIAL",
     state: "DECLINED",
@@ -447,8 +447,8 @@ test("logical payment persists multiple provider-neutral attempts without duplic
     ...first,
     id: id("attempt-2"),
     sequence: 2,
-    provider: "provider-b",
-    method: "paypal",
+    provider: "paypal",
+    method: "paypal-wallet",
     origin: "METHOD_SWITCH",
     previousAttemptId: first.id,
     state: "AUTHORIZED",
@@ -464,8 +464,12 @@ test("logical payment persists multiple provider-neutral attempts without duplic
   });
   const attempts = await db.paymentAttempts(tenantA, payment.id);
   assert.deepEqual(attempts.map(({ provider, method }) => [provider, method]), [
-    ["provider-a", "card"],
-    ["provider-b", "paypal"],
+    ["stripe", "card"],
+    ["paypal", "paypal-wallet"],
+  ]);
+  assert.deepEqual(attempts.map(({ origin, previousAttemptId }) => [origin, previousAttemptId]), [
+    ["INITIAL", null],
+    ["METHOD_SWITCH", first.id],
   ]);
   assert.equal(await prisma.commercePayment.count({
     where: { tenantId: tenantA, checkoutId: payment.checkoutId },
@@ -645,6 +649,79 @@ test("verified provider evidence survives restart, dedupes replay, and cannot re
     ["IGNORED_STALE", "APPLIED", "APPLIED", "FLAGGED_IMPOSSIBLE", "IGNORED_UNMAPPED"],
   );
   await restartedClient.$disconnect();
+});
+
+test("PayPal authorization and capture evidence reuse the stable authorization reference", async () => {
+  const payment = await db.createPayment({
+    tenantId: tenantA,
+    id: id("paypal-provider-payment"),
+    checkoutId: id("paypal-provider-checkout"),
+    state: "PENDING",
+  });
+  const attempt = await db.createPaymentAttempt({
+    tenantId: tenantA,
+    id: id("paypal-provider-attempt"),
+    paymentId: payment.id,
+    checkoutId: payment.checkoutId,
+    sequence: 1,
+    provider: "paypal",
+    method: "paypal-wallet",
+    origin: "INITIAL",
+    state: "ATTEMPTED",
+    providerRef: id("paypal-authorization"),
+    idempotencyKey: id("paypal-provider-authorize"),
+    reconciliation: "PENDING",
+    event: event(
+      "paypal-provider-attempted",
+      payment.id,
+      1,
+      "commerce.payment.attempted",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  });
+  const providerEvent = (name, occurredAt, targetAttemptState, targetPaymentState) => ({
+    tenantId: tenantA,
+    provider: "paypal",
+    providerEventId: id(`paypal-${name}`),
+    providerObjectId: attempt.providerRef,
+    eventType: `PAYMENT.${name.toUpperCase()}`,
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    targetAttemptState,
+    targetPaymentState,
+    providerOccurredAt: new Date(occurredAt),
+    canonicalEvent: {
+      ...event(
+        `paypal-canonical-${name}`,
+        payment.id,
+        Math.floor(new Date(occurredAt).getTime() / 1000),
+        "commerce.payment.provider_evidence",
+        tenantA,
+        "PAYMENT_ATTEMPT",
+      ),
+      sourceModule: "paypal-payments",
+      resource: { type: "PAYMENT_ATTEMPT", id: attempt.id },
+    },
+  });
+  const authorized = providerEvent(
+    "authorization-created",
+    "2026-08-24T01:00:00.000Z",
+    "AUTHORIZED",
+    "AUTHORIZED",
+  );
+  assert.equal(await db.applyProviderPaymentEvent(authorized), "APPLIED");
+  const captured = providerEvent(
+    "capture-completed",
+    "2026-08-24T01:00:01.000Z",
+    "CAPTURED",
+    "CAPTURED",
+  );
+  assert.equal(await db.applyProviderPaymentEvent(captured), "APPLIED");
+  assert.equal(await db.applyProviderPaymentEvent(captured), "DUPLICATE");
+  assert.equal((await db.paymentAttempts(tenantA, payment.id))[0].state, "CAPTURED");
+  assert.equal((await db.providerEvents(tenantA, attempt.id)).length, 2);
+  assert.equal((await db.providerEvents(tenantB, attempt.id)).length, 0);
 });
 
 test("provider-event correlation blocks cross-tenant records and event-ID collisions", async () => {
