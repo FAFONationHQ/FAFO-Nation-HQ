@@ -20,6 +20,7 @@ import {
   stripeModuleManifest,
   StripeConfigurationError,
   StripePaymentAdapter,
+  StripeSdkGateway,
   StripeWebhookError,
   verifyStripeWebhook,
 } from "../../lib/integrations/stripe/index.ts";
@@ -118,6 +119,30 @@ test("decline and authentication-required evidence remain provider-neutral", asy
   assert.equal(
     (await new StripePaymentAdapter(gateway).authorize(request("auth-action"))).state,
     "REQUIRES_ACTION",
+  );
+});
+
+test("Stripe card errors preserve embedded PaymentIntent decline evidence", async () => {
+  const gateway = new StripeSdkGateway(`sk_test_${randomUUID().replaceAll("-", "")}`);
+  gateway.client.paymentIntents.create = async () => {
+    throw {
+      type: "StripeCardError",
+      payment_intent: {
+        id: "pi_gateway_decline",
+        object: "payment_intent",
+        status: "requires_payment_method",
+        last_payment_error: { decline_code: "card_declined" },
+      },
+    };
+  };
+  assert.deepEqual(
+    await new StripePaymentAdapter(gateway).authorize(request("gateway-decline")),
+    {
+      state: "DECLINED",
+      providerReference: "pi_gateway_decline",
+      reconciliation: "FINAL",
+      failureCode: "card_declined",
+    },
   );
 });
 
