@@ -101,6 +101,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.platformModuleConfiguration.deleteMany({ where: { id: { startsWith: prefix } } });
+  await prisma.commerceProviderEvent.deleteMany({ where: { tenantId: { startsWith: prefix } } });
   await prisma.commercePaymentAttempt.deleteMany({ where: { id: { startsWith: prefix } } });
   await prisma.commercePayment.deleteMany({ where: { id: { startsWith: prefix } } });
   await prisma.commerceOrderItem.deleteMany({ where: { id: { startsWith: prefix } } });
@@ -514,4 +515,372 @@ test("module configuration persistence remains tenant and environment scoped", a
   assert.equal(await prisma.platformModuleConfiguration.count({
     where: { moduleId: "commerce-payments", environment: "preview" },
   }), 2);
+});
+
+const stripeEvent = ({
+  name,
+  payment,
+  attempt,
+  occurredAt,
+  targetAttemptState,
+  targetPaymentState,
+  tenantId = tenantA,
+  canonicalEventId,
+}) => ({
+  tenantId,
+  provider: "stripe",
+  providerEventId: id(name),
+  providerObjectId: attempt.providerRef,
+  eventType: `payment_intent.${name}`,
+  paymentId: payment.id,
+  attemptId: attempt.id,
+  orderId: attempt.orderId,
+  targetAttemptState,
+  targetPaymentState,
+  providerOccurredAt: new Date(occurredAt),
+  diagnostic: { failureCode: targetAttemptState === "DECLINED" ? "card_declined" : undefined },
+  canonicalEvent: {
+    ...event(
+      canonicalEventId ?? `canonical-${name}`,
+      payment.id,
+      Math.floor(new Date(occurredAt).getTime() / 1000),
+      "commerce.payment.provider_evidence",
+      tenantId,
+      "PAYMENT_ATTEMPT",
+    ),
+    sourceModule: "stripe-payments",
+    resource: { type: "PAYMENT_ATTEMPT", id: attempt.id },
+  },
+});
+
+const createStripeAttempt = async (name, tenantId = tenantA) => {
+  const payment = await db.createPayment({
+    tenantId,
+    id: id(`${name}-payment`),
+    checkoutId: id(`${name}-checkout`),
+    state: "PENDING",
+  });
+  const attempt = await db.createPaymentAttempt({
+    tenantId,
+    id: id(`${name}-attempt`),
+    paymentId: payment.id,
+    checkoutId: payment.checkoutId,
+    sequence: 1,
+    provider: "stripe",
+    method: "card",
+    origin: "INITIAL",
+    state: "ATTEMPTED",
+    providerRef: id(`${name}-intent`),
+    idempotencyKey: id(`${name}-authorize`),
+    reconciliation: "PENDING",
+    event: event(
+      `${name}-attempted`,
+      payment.id,
+      1,
+      "commerce.payment.attempted",
+      tenantId,
+      "PAYMENT_ATTEMPT",
+    ),
+  });
+  return { payment, attempt };
+};
+
+test("verified provider evidence survives restart, dedupes replay, and cannot regress state", async () => {
+  const { payment, attempt } = await createStripeAttempt("provider-lifecycle");
+  const authorizedAt = "2026-08-23T18:00:10.000Z";
+  const authorized = stripeEvent({
+    name: "amount_capturable_updated",
+    payment,
+    attempt,
+    occurredAt: authorizedAt,
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  });
+  assert.equal(await db.applyProviderPaymentEvent(authorized), "APPLIED");
+
+  const restartedClient = new PrismaClient();
+  const restarted = new PrismaCommerceAdapter(restartedClient);
+  assert.equal(await restarted.applyProviderPaymentEvent(authorized), "DUPLICATE");
+  const stale = stripeEvent({
+    name: "payment_failed",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:00:09.000Z",
+    targetAttemptState: "DECLINED",
+    targetPaymentState: "FAILED",
+  });
+  assert.equal(await restarted.applyProviderPaymentEvent(stale), "IGNORED_STALE");
+  const captured = stripeEvent({
+    name: "succeeded",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:00:11.000Z",
+    targetAttemptState: "CAPTURED",
+    targetPaymentState: "CAPTURED",
+  });
+  assert.equal(await restarted.applyProviderPaymentEvent(captured), "APPLIED");
+  const impossible = stripeEvent({
+    name: "late_authorized",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:00:12.000Z",
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  });
+  assert.equal(await restarted.applyProviderPaymentEvent(impossible), "FLAGGED_IMPOSSIBLE");
+  const unmapped = stripeEvent({
+    name: "unmapped",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T18:00:13.000Z",
+  });
+  assert.equal(await restarted.applyProviderPaymentEvent(unmapped), "IGNORED_UNMAPPED");
+
+  const savedAttempt = (await restarted.paymentAttempts(tenantA, payment.id))[0];
+  const savedPayment = await prisma.commercePayment.findUnique({ where: { id: payment.id } });
+  assert.equal(savedAttempt.state, "CAPTURED");
+  assert.equal(savedPayment.state, "CAPTURED");
+  assert.deepEqual(
+    (await restarted.providerEvents(tenantA, attempt.id)).map(({ disposition }) => disposition),
+    ["IGNORED_STALE", "APPLIED", "APPLIED", "FLAGGED_IMPOSSIBLE", "IGNORED_UNMAPPED"],
+  );
+  await restartedClient.$disconnect();
+});
+
+test("provider-event correlation blocks cross-tenant records and event-ID collisions", async () => {
+  const { payment, attempt } = await createStripeAttempt("tenant-boundary");
+  const legitimate = stripeEvent({
+    name: "tenant-authorized",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T19:00:00.000Z",
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  });
+  await db.applyProviderPaymentEvent(legitimate);
+  await assert.rejects(
+    db.applyProviderPaymentEvent({
+      ...legitimate,
+      tenantId: tenantB,
+      canonicalEvent: { ...legitimate.canonicalEvent, scope: { kind: "TENANT", tenantId: tenantB } },
+    }),
+    (error) => error instanceof PersistenceConflictError && error.code === "TENANT_SCOPE_MISMATCH",
+  );
+  assert.equal((await db.providerEvents(tenantB, attempt.id)).length, 0);
+});
+
+test("concurrent duplicate provider delivery applies once without duplicate economic state", async () => {
+  const { payment, attempt } = await createStripeAttempt("concurrent-provider-event");
+  const input = stripeEvent({
+    name: "concurrent-authorized",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T20:00:00.000Z",
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+  });
+  const dispositions = await Promise.all([
+    db.applyProviderPaymentEvent(input),
+    db.applyProviderPaymentEvent(input),
+  ]);
+  assert.deepEqual(dispositions.sort(), ["APPLIED", "DUPLICATE"]);
+  assert.equal((await db.providerEvents(tenantA, attempt.id)).length, 1);
+  assert.equal((await db.paymentAttempts(tenantA, payment.id))[0].state, "AUTHORIZED");
+});
+
+test("provider state, provider event, and canonical event roll back together on persistence failure", async () => {
+  const { payment, attempt } = await createStripeAttempt("provider-rollback");
+  const canonicalEventId = id("provider-rollback-conflict");
+  assert.equal(await db.appendEvent(event(
+    "provider-rollback-conflict",
+    payment.id,
+    50,
+    "commerce.payment.existing",
+    tenantA,
+    "PAYMENT_ATTEMPT",
+  )), true);
+  const input = stripeEvent({
+    name: "rollback-authorized",
+    payment,
+    attempt,
+    occurredAt: "2026-08-23T21:00:00.000Z",
+    targetAttemptState: "AUTHORIZED",
+    targetPaymentState: "AUTHORIZED",
+    canonicalEventId: "provider-rollback-conflict",
+  });
+  assert.equal(input.canonicalEvent.eventId, canonicalEventId);
+  await assert.rejects(
+    db.applyProviderPaymentEvent(input),
+    (error) => error instanceof PersistenceConflictError && error.code === "IDEMPOTENCY_CONFLICT",
+  );
+  assert.equal((await db.providerEvents(tenantA, attempt.id)).length, 0);
+  assert.equal((await db.paymentAttempts(tenantA, payment.id))[0].state, "ATTEMPTED");
+  assert.equal((await prisma.commercePayment.findUnique({ where: { id: payment.id } })).state, "PENDING");
+});
+
+test("unknown authorization and capture states persist and reconcile after process restart", async () => {
+  const payment = await db.createPayment({
+    tenantId: tenantA,
+    id: id("unknown-recovery-payment"),
+    checkoutId: id("unknown-recovery-checkout"),
+    state: "PENDING",
+  });
+  const attempt = await db.createPaymentAttempt({
+    tenantId: tenantA,
+    id: id("unknown-recovery-attempt"),
+    paymentId: payment.id,
+    checkoutId: payment.checkoutId,
+    sequence: 1,
+    provider: "stripe",
+    method: "card",
+    origin: "INITIAL",
+    state: "ATTEMPTED",
+    idempotencyKey: id("unknown-recovery-authorize"),
+    reconciliation: "PENDING",
+    event: event(
+      "unknown-recovery-started",
+      payment.id,
+      60,
+      "commerce.payment.attempted",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  });
+  assert.equal(await db.applyPaymentAttemptEvidence({
+    tenantId: tenantA,
+    provider: "stripe",
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    state: "UNKNOWN",
+    paymentState: "UNKNOWN",
+    reconciliation: "REQUIRED",
+    canonicalEvent: event(
+      "unknown-recovery-authorization-unknown",
+      payment.id,
+      61,
+      "commerce.payment.unknown",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  }), "APPLIED");
+
+  const restartClient = new PrismaClient();
+  const restarted = new PrismaCommerceAdapter(restartClient);
+  assert.equal((await restarted.paymentAttempts(tenantA, payment.id))[0].state, "UNKNOWN");
+  assert.equal(await restarted.applyPaymentAttemptEvidence({
+    tenantId: tenantA,
+    provider: "stripe",
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    providerReference: id("unknown-recovery-intent"),
+    state: "AUTHORIZED",
+    paymentState: "AUTHORIZED",
+    reconciliation: "FINAL",
+    canonicalEvent: event(
+      "unknown-recovery-authorized",
+      payment.id,
+      62,
+      "commerce.payment.authorized",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  }), "APPLIED");
+  assert.equal(await restarted.applyPaymentAttemptEvidence({
+    tenantId: tenantA,
+    provider: "stripe",
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    providerReference: id("unknown-recovery-intent"),
+    state: "CAPTURE_REQUESTED",
+    reconciliation: "PENDING",
+    canonicalEvent: event(
+      "unknown-recovery-capture-requested",
+      payment.id,
+      63,
+      "commerce.payment.capture_requested",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  }), "APPLIED");
+  assert.equal(await restarted.applyPaymentAttemptEvidence({
+    tenantId: tenantA,
+    provider: "stripe",
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    providerReference: id("unknown-recovery-intent"),
+    state: "UNKNOWN",
+    paymentState: "UNKNOWN",
+    reconciliation: "REQUIRED",
+    canonicalEvent: event(
+      "unknown-recovery-capture-unknown",
+      payment.id,
+      64,
+      "commerce.payment.unknown",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  }), "APPLIED");
+  assert.equal(await restarted.applyPaymentAttemptEvidence({
+    tenantId: tenantA,
+    provider: "stripe",
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    providerReference: id("unknown-recovery-intent"),
+    state: "CAPTURED",
+    paymentState: "CAPTURED",
+    reconciliation: "FINAL",
+    canonicalEvent: event(
+      "unknown-recovery-captured",
+      payment.id,
+      65,
+      "commerce.payment.captured",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  }), "APPLIED");
+  assert.equal((await restarted.paymentAttempts(tenantA, payment.id))[0].state, "CAPTURED");
+  assert.equal((await prisma.commercePayment.findUnique({ where: { id: payment.id } })).state, "CAPTURED");
+  assert.equal(await prisma.commercePayment.count({
+    where: { tenantId: tenantA, checkoutId: payment.checkoutId },
+  }), 1);
+  await restartClient.$disconnect();
+});
+
+test("concurrent identical payment-attempt creation persists exactly one attempt", async () => {
+  const payment = await db.createPayment({
+    tenantId: tenantA,
+    id: id("concurrent-attempt-payment"),
+    checkoutId: id("concurrent-attempt-checkout"),
+    state: "PENDING",
+  });
+  const input = {
+    tenantId: tenantA,
+    id: id("concurrent-attempt"),
+    paymentId: payment.id,
+    checkoutId: payment.checkoutId,
+    sequence: 1,
+    provider: "stripe",
+    method: "card",
+    origin: "INITIAL",
+    state: "ATTEMPTED",
+    idempotencyKey: id("concurrent-attempt-key"),
+    reconciliation: "PENDING",
+    event: event(
+      "concurrent-attempt-event",
+      payment.id,
+      70,
+      "commerce.payment.attempted",
+      tenantA,
+      "PAYMENT_ATTEMPT",
+    ),
+  };
+  const attempts = await Promise.all([
+    db.createPaymentAttempt(input),
+    db.createPaymentAttempt(input),
+  ]);
+  assert.equal(attempts[0].id, attempts[1].id);
+  assert.equal((await db.paymentAttempts(tenantA, payment.id)).length, 1);
+  assert.equal(await prisma.commercePayment.count({
+    where: { tenantId: tenantA, checkoutId: payment.checkoutId },
+  }), 1);
 });

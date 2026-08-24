@@ -197,7 +197,39 @@ export type IdempotentOperation = Readonly<{ operation: "CHECKOUT_SUBMISSION" | 
 export class InMemoryIdempotencyRegistry { private readonly seen = new Set<string>(); claim(operation: IdempotentOperation): CommerceResult<void> { const token = `${operation.operation}:${operation.key}:${operation.subjectReference}`; if (this.seen.has(token)) return failure("DUPLICATE_OPERATION"); this.seen.add(token); return success(undefined); } }
 
 export type InventoryCapability = Readonly<{ availableQuantity(input: { skuReference: string }): Promise<number>; reserve(input: { reservationId: CommerceIdentifier<"InventoryReservationId">; skuReference: string; quantity: number }): Promise<CommerceResult<void>>; release(reservationId: CommerceIdentifier<"InventoryReservationId">): Promise<void>; commit(reservationId: CommerceIdentifier<"InventoryReservationId">): Promise<void> }>;
-export interface PaymentProviderAdapter { readonly provider: string; createAttempt(input: { paymentId: CommerceIdentifier<"PaymentId">; amount: Money; idempotencyKey: CommerceIdentifier<"IdempotencyKey"> }): Promise<CommerceResult<{ providerReference: string }>>; }
+export type ProviderPaymentEvidence = Readonly<{
+  state: PaymentAttemptState;
+  providerReference?: string;
+  reconciliation: "FINAL" | "REQUIRED";
+  failureCode?: string;
+}>;
+export type ProviderAuthorizationRequest = Readonly<{
+  tenantId: string;
+  paymentId: CommerceIdentifier<"PaymentId">;
+  paymentAttemptId: CommerceIdentifier<"PaymentAttemptId">;
+  checkoutId: CommerceIdentifier<"CheckoutSessionId">;
+  orderId?: CommerceIdentifier<"OrderId">;
+  amount: Money;
+  paymentMethodReference: string;
+  idempotencyKey: CommerceIdentifier<"IdempotencyKey">;
+}>;
+export type ProviderCaptureRequest = Readonly<{
+  tenantId: string;
+  paymentId: CommerceIdentifier<"PaymentId">;
+  paymentAttemptId: CommerceIdentifier<"PaymentAttemptId">;
+  providerReference: string;
+  idempotencyKey: CommerceIdentifier<"IdempotencyKey">;
+}>;
+/** Provider-neutral economic boundary. Implementations normalize provider evidence into NRDC states. */
+export interface PaymentProviderAdapter {
+  readonly provider: string;
+  authorize(input: ProviderAuthorizationRequest): Promise<ProviderPaymentEvidence>;
+  capture(input: ProviderCaptureRequest): Promise<ProviderPaymentEvidence>;
+  reconcileAuthorization(input: ProviderAuthorizationRequest & Readonly<{
+    providerReference?: string;
+  }>): Promise<ProviderPaymentEvidence>;
+  reconcileCapture(input: ProviderCaptureRequest): Promise<ProviderPaymentEvidence>;
+}
 export interface FulfillmentProviderAdapter { readonly provider: string; submit(input: { fulfillmentRequestId: CommerceIdentifier<"FulfillmentRequestId">; orderId: CommerceIdentifier<"OrderId">; idempotencyKey: CommerceIdentifier<"IdempotencyKey"> }): Promise<CommerceResult<{ providerReference: string }>>; }
 export type CustomerTimelineKey = "ORDER_RECEIVED" | "PAYMENT_AUTHORIZED" | "PAYMENT_CAPTURED" | "PAYMENT_ACTION_REQUIRED" | "PAYMENT_FAILED" | "FULFILLMENT_ACCEPTED" | "FULFILLMENT_FAILED" | "PRODUCTION_IN_PROGRESS" | "PRODUCTION_ISSUE" | "SHIPMENT_IN_TRANSIT" | "SHIPMENT_DELIVERED" | "SHIPMENT_EXCEPTION";
 export type CustomerStatusProjection = Readonly<{ completed: readonly CustomerTimelineKey[]; current: readonly CustomerTimelineKey[]; next: readonly CustomerTimelineKey[]; actionRequired: boolean; exception: boolean }>;

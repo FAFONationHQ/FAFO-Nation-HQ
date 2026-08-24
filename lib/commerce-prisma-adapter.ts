@@ -6,6 +6,12 @@ import {
   type PersistedEvent,
   type PersistedTransaction,
 } from "./foundation/commerce/persistence.ts";
+import {
+  paymentAttemptTransitionIsAllowed,
+  paymentTransitionIsAllowed,
+  type PaymentAttemptState,
+  type PaymentState,
+} from "./foundation/commerce/core.ts";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 type Json = Prisma.InputJsonValue;
@@ -78,6 +84,41 @@ export type PrismaPaymentAttempt = Readonly<{
   providerRef?: string;
   idempotencyKey: string;
   reconciliation: string;
+}>;
+export const PROVIDER_EVENT_DISPOSITIONS = [
+  "APPLIED",
+  "DUPLICATE",
+  "IGNORED_STALE",
+  "IGNORED_REDUNDANT",
+  "FLAGGED_IMPOSSIBLE",
+  "IGNORED_UNMAPPED",
+] as const;
+export type ProviderEventDisposition = (typeof PROVIDER_EVENT_DISPOSITIONS)[number];
+export type PrismaProviderPaymentEvent = Readonly<{
+  tenantId: string;
+  provider: string;
+  providerEventId: string;
+  providerObjectId: string;
+  eventType: string;
+  paymentId: string;
+  attemptId: string;
+  orderId?: string;
+  targetAttemptState?: PaymentAttemptState;
+  targetPaymentState?: PaymentState | "UNKNOWN";
+  providerOccurredAt: Date;
+  diagnostic?: Readonly<Record<string, unknown>>;
+  canonicalEvent: PersistedEvent;
+}>;
+export type PrismaPaymentAttemptEvidence = Readonly<{
+  tenantId: string;
+  provider: string;
+  paymentId: string;
+  attemptId: string;
+  providerReference?: string;
+  state: PaymentAttemptState;
+  paymentState?: PaymentState | "UNKNOWN";
+  reconciliation: string;
+  canonicalEvent: PersistedEvent;
 }>;
 
 const assertTenant = (tenantId: string, ...candidates: string[]) => {
@@ -642,6 +683,235 @@ export class PrismaCommerceAdapter {
     return this.client.commercePaymentAttempt.findMany({
       where: { tenantId, paymentId },
       orderBy: { sequence: "asc" },
+    });
+  }
+
+  async applyPaymentAttemptEvidence(input: PrismaPaymentAttemptEvidence): Promise<"APPLIED" | "DUPLICATE"> {
+    assertTenant(input.tenantId, input.canonicalEvent.scope.tenantId);
+    return this.withTransaction(async (client) => {
+      const priorEvent = await client.commerceEvent.findUnique({
+        where: { id: input.canonicalEvent.eventId },
+      });
+      if (priorEvent) {
+        if (priorEvent.tenantId !== input.tenantId) {
+          throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+        }
+        return "DUPLICATE";
+      }
+      const attempt = await client.commercePaymentAttempt.findFirst({
+        where: {
+          tenantId: input.tenantId,
+          id: input.attemptId,
+          paymentId: input.paymentId,
+          provider: input.provider,
+        },
+      });
+      const payment = await client.commercePayment.findFirst({
+        where: { tenantId: input.tenantId, id: input.paymentId },
+      });
+      if (!attempt || !payment) throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+      if (
+        attempt.providerRef
+        && input.providerReference
+        && attempt.providerRef !== input.providerReference
+      ) {
+        throw new PersistenceConflictError("IDEMPOTENCY_CONFLICT");
+      }
+      const currentAttemptState = attempt.state as PaymentAttemptState;
+      if (
+        currentAttemptState !== input.state
+        && !paymentAttemptTransitionIsAllowed(currentAttemptState, input.state)
+      ) {
+        throw new PersistenceConflictError("IDEMPOTENCY_CONFLICT");
+      }
+      const currentPaymentState = payment.state as PaymentState | "UNKNOWN";
+      const paymentAllowed = !input.paymentState
+        || currentPaymentState === input.paymentState
+        || input.paymentState === "UNKNOWN"
+        || currentPaymentState === "UNKNOWN"
+        || paymentTransitionIsAllowed(currentPaymentState, input.paymentState);
+      if (!paymentAllowed) throw new PersistenceConflictError("IDEMPOTENCY_CONFLICT");
+      if (!await this.appendEvent(input.canonicalEvent, client)) {
+        throw new PersistenceConflictError("IDEMPOTENCY_CONFLICT");
+      }
+      await client.commercePaymentAttempt.update({
+        where: { id: attempt.id },
+        data: {
+          state: input.state,
+          providerRef: input.providerReference ?? attempt.providerRef,
+          reconciliation: input.reconciliation,
+          updatedAt: now(),
+        },
+      });
+      if (input.paymentState) {
+        await client.commercePayment.update({
+          where: { id: payment.id },
+          data: { state: input.paymentState, updatedAt: now() },
+        });
+        if (attempt.orderId) {
+          const changed = await client.commerceOrder.updateMany({
+            where: { tenantId: input.tenantId, id: attempt.orderId },
+            data: { paymentState: input.paymentState, updatedAt: now() },
+          });
+          if (changed.count !== 1) throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+        }
+      }
+      return "APPLIED";
+    });
+  }
+
+  async applyProviderPaymentEvent(
+    input: PrismaProviderPaymentEvent,
+  ): Promise<ProviderEventDisposition> {
+    assertTenant(input.tenantId, input.canonicalEvent.scope.tenantId);
+    const duplicate = async (): Promise<ProviderEventDisposition> => {
+      const existing = await this.client.commerceProviderEvent.findUnique({
+        where: {
+          provider_providerEventId: {
+            provider: input.provider,
+            providerEventId: input.providerEventId,
+          },
+        },
+      });
+      if (!existing) throw new PersistenceConflictError("REPOSITORY_UNAVAILABLE");
+      if (existing.tenantId !== input.tenantId) {
+        throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+      }
+      return "DUPLICATE";
+    };
+
+    try {
+      return await this.withTransaction(async (client) => {
+        const replay = await client.commerceProviderEvent.findUnique({
+          where: {
+            provider_providerEventId: {
+              provider: input.provider,
+              providerEventId: input.providerEventId,
+            },
+          },
+        });
+        if (replay) {
+          if (replay.tenantId !== input.tenantId) {
+            throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+          }
+          return "DUPLICATE";
+        }
+
+        const attempt = await client.commercePaymentAttempt.findFirst({
+          where: {
+            tenantId: input.tenantId,
+            id: input.attemptId,
+            paymentId: input.paymentId,
+            provider: input.provider,
+            providerRef: input.providerObjectId,
+          },
+        });
+        if (!attempt) throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+
+        const payment = await client.commercePayment.findFirst({
+          where: { tenantId: input.tenantId, id: input.paymentId },
+        });
+        if (!payment) throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+        if ((attempt.orderId ?? undefined) !== input.orderId) {
+          throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+        }
+
+        let disposition: ProviderEventDisposition;
+        const currentAttemptState = attempt.state as PaymentAttemptState;
+        const currentPaymentState = payment.state as PaymentState | "UNKNOWN";
+        if (!input.targetAttemptState) {
+          disposition = "IGNORED_UNMAPPED";
+        } else if (
+          attempt.providerOccurredAt
+          && input.providerOccurredAt.getTime() <= attempt.providerOccurredAt.getTime()
+        ) {
+          disposition = "IGNORED_STALE";
+        } else if (
+          currentAttemptState === input.targetAttemptState
+          && (!input.targetPaymentState || currentPaymentState === input.targetPaymentState)
+        ) {
+          disposition = "IGNORED_REDUNDANT";
+        } else {
+          const attemptAllowed = paymentAttemptTransitionIsAllowed(
+            currentAttemptState,
+            input.targetAttemptState,
+          );
+          const paymentAllowed = !input.targetPaymentState
+            || currentPaymentState === input.targetPaymentState
+            || (
+              currentPaymentState !== "UNKNOWN"
+              && input.targetPaymentState !== "UNKNOWN"
+              && paymentTransitionIsAllowed(currentPaymentState, input.targetPaymentState)
+            );
+          disposition = attemptAllowed && paymentAllowed ? "APPLIED" : "FLAGGED_IMPOSSIBLE";
+        }
+
+        await client.commerceProviderEvent.create({
+          data: {
+            tenantId: input.tenantId,
+            id: `${input.provider}:${input.providerEventId}`,
+            provider: input.provider,
+            providerEventId: input.providerEventId,
+            providerObjectId: input.providerObjectId,
+            eventType: input.eventType,
+            paymentId: input.paymentId,
+            attemptId: input.attemptId,
+            orderId: input.orderId,
+            disposition,
+            targetAttemptState: input.targetAttemptState,
+            targetPaymentState: input.targetPaymentState,
+            providerOccurredAt: input.providerOccurredAt,
+            receivedAt: now(),
+            diagnostic: input.diagnostic ? json(input.diagnostic) : undefined,
+          },
+        });
+
+        if (disposition === "APPLIED") {
+          if (!await this.appendEvent(input.canonicalEvent, client)) {
+            throw new PersistenceConflictError("IDEMPOTENCY_CONFLICT");
+          }
+          await client.commercePaymentAttempt.update({
+            where: { id: attempt.id },
+            data: {
+              state: input.targetAttemptState,
+              reconciliation: "FINAL",
+              providerOccurredAt: input.providerOccurredAt,
+              updatedAt: now(),
+            },
+          });
+          if (input.targetPaymentState) {
+            await client.commercePayment.update({
+              where: { id: payment.id },
+              data: { state: input.targetPaymentState, updatedAt: now() },
+            });
+            if (input.orderId) {
+              const changed = await client.commerceOrder.updateMany({
+                where: { tenantId: input.tenantId, id: input.orderId },
+                data: { paymentState: input.targetPaymentState, updatedAt: now() },
+              });
+              if (changed.count !== 1) {
+                throw new PersistenceConflictError("TENANT_SCOPE_MISMATCH");
+              }
+            }
+          }
+        } else if (disposition === "IGNORED_REDUNDANT") {
+          await client.commercePaymentAttempt.update({
+            where: { id: attempt.id },
+            data: { providerOccurredAt: input.providerOccurredAt, updatedAt: now() },
+          });
+        }
+        return disposition;
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") return duplicate();
+      throw error;
+    }
+  }
+
+  async providerEvents(tenantId: string, attemptId: string) {
+    return this.client.commerceProviderEvent.findMany({
+      where: { tenantId, attemptId },
+      orderBy: [{ providerOccurredAt: "asc" }, { receivedAt: "asc" }],
     });
   }
 

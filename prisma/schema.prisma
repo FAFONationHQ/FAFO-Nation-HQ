@@ -170,29 +170,53 @@ model CommercePayment {
 }
 
 model CommercePaymentAttempt {
-  tenantId          String
-  id                String          @id
-  paymentId         String
-  checkoutId        String
-  orderId           String?
-  operationId       String?
-  sequence          Int
-  provider          String
-  method            String
-  origin            String
-  previousAttemptId String?
-  state             String
-  providerRef       String?
-  idempotencyKey    String
-  reconciliation    String
-  createdAt         DateTime
-  updatedAt         DateTime
-  payment           CommercePayment @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  tenantId           String
+  id                 String          @id
+  paymentId          String
+  checkoutId         String
+  orderId            String?
+  operationId        String?
+  sequence           Int
+  provider           String
+  method             String
+  origin             String
+  previousAttemptId  String?
+  state              String
+  providerRef        String?
+  idempotencyKey     String
+  reconciliation     String
+  providerOccurredAt DateTime?
+  createdAt          DateTime
+  updatedAt          DateTime
+  payment            CommercePayment @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, paymentId, sequence])
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, checkoutId])
   @@index([tenantId, orderId])
+}
+
+model CommerceProviderEvent {
+  tenantId           String
+  id                 String   @id
+  provider           String
+  providerEventId    String
+  providerObjectId   String
+  eventType          String
+  paymentId          String
+  attemptId          String
+  orderId            String?
+  disposition        String
+  targetAttemptState String?
+  targetPaymentState String?
+  providerOccurredAt DateTime
+  receivedAt         DateTime
+  diagnostic         Json?
+
+  @@unique([provider, providerEventId])
+  @@index([tenantId, attemptId, providerOccurredAt])
+  @@index([tenantId, paymentId, providerOccurredAt])
+  @@index([tenantId, provider, providerObjectId])
 }
 
 model PlatformModuleConfiguration {
