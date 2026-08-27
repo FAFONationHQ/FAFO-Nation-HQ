@@ -25,6 +25,7 @@ import { defaultMediaPlacement, mediaIsHomepageEligible } from "../../lib/domain
 import { projectPublicMemberProfile } from "../../lib/domain/public-member.ts";
 import { projectPublicDeployment } from "../../lib/fafo-world/domain.ts";
 import { staticFafoWorldRepository } from "../../lib/fafo-world/static-repository.ts";
+import { remasteredProducts, remasteredProductUrl } from "../../lib/catalog/remastered.ts";
 
 test("callsigns normalize deterministically", () => {
   assert.equal(normalizeCallsign("  Maple__Guard  "), "maple-guard");
@@ -179,6 +180,13 @@ test("commerce lifecycles allow listed transitions only", () => {
   assert.equal(paymentTransitionIsAllowed("CAPTURED", "REFUNDED"), true);
   assert.equal(fulfillmentTransitionIsAllowed("DELIVERED", "PENDING"), false);
   assert.equal(refundTransitionIsAllowed("REQUESTED", "APPROVED"), true);
+});
+
+test("remastered catalog publishes only explicitly remastered Printify products", () => {
+  assert.equal(remasteredProducts.length, 27);
+  assert.equal(remasteredProducts.every(({ title }) => title.includes("Remastered")), true);
+  assert.equal(new Set(remasteredProducts.map(({ id }) => id)).size, remasteredProducts.length);
+  assert.equal(remasteredProductUrl("29716703"), "https://fafo-nation-hq.printify.me/product/29716703");
 });
 
 test("Custom Shop workflow is guest-first and transitions default closed", () => {

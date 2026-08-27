@@ -14,7 +14,6 @@ export default function StorePage() {
   const collections = fafoStorefrontCatalog
     .listCollections()
     .filter((collection) => collection.hasPublishedProducts);
-
   return (
     <main className="min-h-screen bg-black text-white">
       <Header />
