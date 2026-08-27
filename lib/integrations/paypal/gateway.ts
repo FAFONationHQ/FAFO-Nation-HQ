@@ -72,6 +72,10 @@ export interface PayPalGateway {
   verifyWebhookSignature(input: PayPalWebhookVerification): Promise<boolean>;
 }
 
+export interface PayPalApplicationGateway extends PayPalGateway {
+  createOrder(command: PayPalOrderCreationCommand): Promise<PayPalOrderPreparation>;
+}
+
 const record = (value: unknown): JsonRecord | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as JsonRecord
@@ -179,7 +183,7 @@ const assertSafeReturnUrl = (value: string) => {
   }
 };
 
-export class PayPalSdkGateway implements PayPalGateway {
+export class PayPalSdkGateway implements PayPalApplicationGateway {
   private token?: Readonly<{ value: string; expiresAt: number }>;
   private tokenRequest?: Promise<string>;
 
@@ -318,7 +322,7 @@ export class PayPalSdkGateway implements PayPalGateway {
     const order = evidence(payload, "ORDER");
     const payerAction = array(payload.links)
       .map(record)
-      .find((link) => nonEmpty(link?.rel) === "payer-action");
+      .find((link) => ["payer-action", "approve"].includes(nonEmpty(link?.rel) ?? ""));
     return Object.freeze({
       orderId: order.id,
       status: order.status,

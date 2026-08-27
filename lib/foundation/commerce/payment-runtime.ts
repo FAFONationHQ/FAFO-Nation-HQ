@@ -399,7 +399,10 @@ export class PaymentOrchestrationService {
     return this.authorization(input, "RECONCILE_AUTHORIZATION", providerReference);
   }
 
-  async capture(input: PaymentCaptureInput): Promise<ProviderPaymentEvidence> {
+  private async captureOperation(
+    input: PaymentCaptureInput,
+    phase: "CAPTURE" | "RECONCILE_CAPTURE",
+  ): Promise<ProviderPaymentEvidence> {
     const registration = this.registry.require(input.provider);
     const attempt = await this.persistence.getPaymentAttempt(input.tenantId, input.attemptId);
     if (!attempt || attempt.paymentId !== input.paymentId || attempt.provider !== input.provider) {
@@ -425,12 +428,22 @@ export class PaymentOrchestrationService {
       providerReference: input.providerReference,
       idempotencyKey: idempotencyKey(input.idempotencyKey),
     });
-    const evidence = await registration.adapter.capture(request);
+    const evidence = phase === "CAPTURE"
+      ? await registration.adapter.capture(request)
+      : await registration.adapter.reconcileCapture(request);
     return this.recordEvidence(registration, {
       ...input,
       checkoutId: attempt.checkoutId,
       sequence: attempt.sequence,
       method: attempt.method,
-    }, evidence, "CAPTURE", attempt.state);
+    }, evidence, phase, attempt.state);
+  }
+
+  capture(input: PaymentCaptureInput): Promise<ProviderPaymentEvidence> {
+    return this.captureOperation(input, "CAPTURE");
+  }
+
+  reconcileCapture(input: PaymentCaptureInput): Promise<ProviderPaymentEvidence> {
+    return this.captureOperation(input, "RECONCILE_CAPTURE");
   }
 }

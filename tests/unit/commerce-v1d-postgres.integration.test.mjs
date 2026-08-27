@@ -8,6 +8,7 @@ import { projectCustomerStatus } from "../../lib/foundation/commerce/core.ts";
 import { PersistenceConflictError } from "../../lib/foundation/commerce/persistence.ts";
 import { createPlatformEvent } from "../../lib/foundation/events.ts";
 import { tenantScope } from "../../lib/foundation/scope.ts";
+import { encodePayPalCorrelation } from "../../lib/integrations/paypal/index.ts";
 import {
   PrismaModuleHealthRepository,
   PrismaOpsEventIngestion,
@@ -896,6 +897,123 @@ test("PayPal authorization and capture evidence reuse the stable authorization r
   assert.equal((await db.paymentAttempts(tenantA, payment.id))[0].state, "CAPTURED");
   assert.equal((await db.providerEvents(tenantA, attempt.id)).length, 2);
   assert.equal((await db.providerEvents(tenantB, attempt.id)).length, 0);
+});
+
+test("application webhook runtime contains only PayPal and opens Code Red on impossible evidence", async () => {
+  const runtimeTenant = `${prefix}-p`;
+  const payment = await db.createPayment({
+    tenantId: runtimeTenant,
+    id: `${prefix}-q`,
+    checkoutId: `${prefix}-r`,
+    state: "PENDING",
+  });
+  const attempt = await db.createPaymentAttempt({
+    tenantId: runtimeTenant,
+    id: `${prefix}-s`,
+    paymentId: payment.id,
+    checkoutId: payment.checkoutId,
+    sequence: 1,
+    provider: "paypal",
+    method: "paypal-wallet",
+    origin: "INITIAL",
+    state: "ATTEMPTED",
+    providerRef: `${prefix}-t`,
+    idempotencyKey: id("paypal-runtime-authorize"),
+    reconciliation: "PENDING",
+    event: event(
+      "paypal-runtime-attempted",
+      payment.id,
+      1,
+      "commerce.payment.attempted",
+      runtimeTenant,
+      "PAYMENT_ATTEMPT",
+    ),
+  });
+  const setupEvent = (name, occurredAt, targetAttemptState, targetPaymentState) => ({
+    tenantId: runtimeTenant,
+    provider: "paypal",
+    providerEventId: id(`paypal-runtime-${name}`),
+    providerObjectId: attempt.providerRef,
+    eventType: `PAYMENT.${name.toUpperCase()}`,
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    targetAttemptState,
+    targetPaymentState,
+    providerOccurredAt: new Date(occurredAt),
+    canonicalEvent: {
+      ...event(
+        `paypal-runtime-canonical-${name}`,
+        payment.id,
+        Math.floor(new Date(occurredAt).getTime() / 1000),
+        "commerce.payment.provider_evidence",
+        runtimeTenant,
+        "PAYMENT_ATTEMPT",
+      ),
+      sourceModule: "paypal-payments",
+      resource: { type: "PAYMENT_ATTEMPT", id: attempt.id },
+    },
+  });
+  assert.equal(await db.applyProviderPaymentEvent(setupEvent(
+    "authorization-created",
+    "2026-08-24T02:00:00.000Z",
+    "AUTHORIZED",
+    "AUTHORIZED",
+  )), "APPLIED");
+  assert.equal(await db.applyProviderPaymentEvent(setupEvent(
+    "capture-completed",
+    "2026-08-24T02:00:01.000Z",
+    "CAPTURED",
+    "CAPTURED",
+  )), "APPLIED");
+
+  const paypalGateway = {
+    async createOrder() { throw new Error("not used"); },
+    async authorize() { throw new Error("not used"); },
+    async capture() { throw new Error("not used"); },
+    async retrieveAuthorization() { throw new Error("not used"); },
+    async verifyWebhookSignature() { return true; },
+  };
+  const runtime = createCommerceRuntime({
+    STRIPE_MODE: "TEST",
+    STRIPE_SECRET_KEY: "sk_test_paypal_runtime_impossible_transition",
+    STRIPE_WEBHOOK_SECRET: "whsec_paypal_runtime_impossible_transition",
+    PAYPAL_CLIENT_ID: "sandbox-client-id",
+    PAYPAL_CLIENT_SECRET: "sandbox-client-secret",
+    PAYPAL_WEBHOOK_ID: "WEBHOOKID123",
+  }, prisma, { paypalGateway });
+  const providerEventId = id("paypal-runtime-impossible-provider-event");
+  const payload = JSON.stringify({
+    id: providerEventId,
+    event_type: "PAYMENT.AUTHORIZATION.CREATED",
+    create_time: "2026-08-24T02:00:02.000Z",
+    resource: {
+      id: attempt.providerRef,
+      status: "CREATED",
+      custom_id: encodePayPalCorrelation({
+        tenantId: runtimeTenant,
+        paymentId: payment.id,
+        paymentAttemptId: attempt.id,
+        checkoutId: payment.checkoutId,
+      }),
+    },
+  });
+  const headers = {
+    transmissionId: id("paypal-runtime-transmission"),
+    transmissionTime: "2026-08-24T02:00:02.000Z",
+    certUrl: "https://api-m.sandbox.paypal.com/v1/notifications/certs/CERT-A",
+    authAlgorithm: "SHA256withRSA",
+    transmissionSignature: "sandbox-signature",
+  };
+  assert.equal(await runtime.ingestPayPalWebhook(payload, headers), "FLAGGED_IMPOSSIBLE");
+  assert.equal(await runtime.ingestPayPalWebhook(payload, headers), "DUPLICATE");
+  assert.equal((await runtime.health.current("paypal-payments", runtimeTenant)).state, "CONTAINED");
+  assert.equal((await runtime.health.current("stripe-payments", runtimeTenant)).state, "ACTIVE");
+  const sourceEventId = `paypal:${providerEventId}:impossible-transition`;
+  const codeRed = await prisma.platformOpsEvent.findUnique({ where: { sourceEventId } });
+  assert.equal(codeRed.severity, "CODE_RED");
+  assert.equal(codeRed.caseState, "OPEN");
+  assert.equal(await prisma.platformOpsEvent.count({ where: { sourceEventId } }), 1);
+  assert.equal((await db.getPayment(runtimeTenant, payment.id)).state, "CAPTURED");
 });
 
 test("provider-event correlation blocks cross-tenant records and event-ID collisions", async () => {

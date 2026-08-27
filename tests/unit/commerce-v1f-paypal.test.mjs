@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterAll, test } from "vitest";
 
+import { createCommerceRuntime } from "../../lib/commerce-runtime.ts";
+import { prisma } from "../../lib/prisma.ts";
 import {
   checkoutSessionId,
   createLogicalPayment,
@@ -20,6 +23,7 @@ import {
   createPayPalOperationalEvent,
   decodePayPalCorrelation,
   encodePayPalCorrelation,
+  loadPayPalSandboxCredentials,
   loadPayPalSandboxConfiguration,
   normalizePayPalWebhook,
   paypalAmount,
@@ -32,6 +36,46 @@ import {
   PayPalWebhookError,
   verifyPayPalWebhook,
 } from "../../lib/integrations/paypal/index.ts";
+
+const externalAcceptanceEnabled = process.env.PAYPAL_EXTERNAL_ACCEPTANCE === "1";
+const externalAcceptanceTest = externalAcceptanceEnabled ? test : test.skip;
+const externalPrefix = `v1f-${process.pid}-${Date.now().toString(36)}`;
+const externalTenantId = `${externalPrefix}-t`;
+
+if (externalAcceptanceEnabled) {
+  afterAll(async () => {
+    await prisma.platformOpsEvent.deleteMany({ where: { tenantId: externalTenantId } });
+    await prisma.platformModuleHealth.deleteMany({ where: { tenantId: externalTenantId } });
+    await prisma.commerceProviderEvent.deleteMany({ where: { tenantId: externalTenantId } });
+    await prisma.commercePaymentAttempt.deleteMany({ where: { tenantId: externalTenantId } });
+    await prisma.commerceEvent.deleteMany({ where: { tenantId: externalTenantId } });
+    await prisma.commercePayment.deleteMany({ where: { tenantId: externalTenantId } });
+    await prisma.$disconnect();
+  });
+}
+
+const projectEnvironment = () => {
+  const values = new Map();
+  for (const line of readFileSync(".env.local", "utf8").split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (!match || line.trimStart().startsWith("#")) continue;
+    const value = match[2].trim();
+    values.set(
+      match[1],
+      value.length >= 2 && ((value.startsWith('"') && value.endsWith('"'))
+        || (value.startsWith("'") && value.endsWith("'")))
+        ? value.slice(1, -1)
+        : value,
+    );
+  }
+  return Object.freeze({
+    STRIPE_MODE: values.get("STRIPE_MODE") ?? process.env.STRIPE_MODE,
+    STRIPE_SECRET_KEY: values.get("STRIPE_SECRET_KEY") ?? process.env.STRIPE_SECRET_KEY,
+    STRIPE_WEBHOOK_SECRET: values.get("STRIPE_WEBHOOK_SECRET") ?? process.env.STRIPE_WEBHOOK_SECRET,
+    PAYPAL_CLIENT_ID: values.get("PAYPAL_CLIENT_ID"),
+    PAYPAL_CLIENT_SECRET: values.get("PAYPAL_CLIENT_SECRET"),
+  });
+};
 
 const authorization = (status = "CREATED", id = `AUTH-${randomUUID()}`, failureCode) => ({
   id,
@@ -273,6 +317,10 @@ test("PayPal configuration accepts sandbox only and fails closed otherwise", () 
     PAYPAL_WEBHOOK_ID: "WEBHOOKID123",
   };
   assert.equal(loadPayPalSandboxConfiguration(valid).mode, "SANDBOX");
+  assert.equal(loadPayPalSandboxCredentials({
+    PAYPAL_CLIENT_ID: valid.PAYPAL_CLIENT_ID,
+    PAYPAL_CLIENT_SECRET: valid.PAYPAL_CLIENT_SECRET,
+  }).mode, "SANDBOX");
   assert.throws(
     () => loadPayPalSandboxConfiguration({ ...valid, PAYPAL_MODE: "LIVE" }),
     (error) => error.code === "LIVE_CREDENTIAL",
@@ -281,6 +329,22 @@ test("PayPal configuration accepts sandbox only and fails closed otherwise", () 
     () => loadPayPalSandboxConfiguration({ ...valid, PAYPAL_MODE: "anything" }),
     (error) => error.code === "AMBIGUOUS",
   );
+});
+
+test("application Commerce composition registers PayPal beside Stripe without duplicating payments", () => {
+  const runtime = createCommerceRuntime({
+    STRIPE_MODE: "TEST",
+    STRIPE_SECRET_KEY: `sk_test_${randomUUID().replaceAll("-", "")}`,
+    STRIPE_WEBHOOK_SECRET: `whsec_${randomUUID().replaceAll("-", "")}`,
+    PAYPAL_CLIENT_ID: "sandbox-client-id",
+    PAYPAL_CLIENT_SECRET: "sandbox-client-secret",
+  });
+  assert.equal(runtime.providers.require("paypal").manifest.id, paypalModuleManifest.id);
+  assert.equal(runtime.providers.require("stripe").manifest.id, "stripe-payments");
+  assert.equal(runtime.providers.composition.enabled.has("payments"), true);
+  assert.equal(runtime.providers.composition.enabled.has(paypalModuleManifest.id), true);
+  assert.equal(runtime.payments.registry, runtime.providers);
+  assert.equal(runtime.paypal.gateway instanceof PayPalSdkGateway, true);
 });
 
 test("PayPal amount and opaque correlation contracts are deterministic and bounded", () => {
@@ -332,7 +396,7 @@ test("PayPal SDK gateway creates only sandbox AUTHORIZE orders with stable reque
     jsonResponse({
       id: "PAYPAL-ORDER-A",
       status: "CREATED",
-      links: [{ rel: "payer-action", href: "https://www.sandbox.paypal.com/checkoutnow?token=A" }],
+      links: [{ rel: "approve", href: "https://www.sandbox.paypal.com/checkoutnow?token=A" }],
     }, 201),
     jsonResponse({
       id: "PAYPAL-ORDER-A",
@@ -595,4 +659,53 @@ test("PayPal manifest, central Ops, and checkout observability stay contained an
   });
   assert.equal(switched.metadata.outcome, "SWITCHED");
   assert.notEqual(switched.metadata.outcome, "ABANDONED");
+});
+
+externalAcceptanceTest("real PayPal Sandbox order initiation enters canonical application orchestration", async () => {
+  const identity = await prisma.$queryRawUnsafe("SELECT current_database() AS database, current_user AS user");
+  assert.equal(identity[0].database, process.env.COMMERCE_TEST_DATABASE ?? "fafo_foundation_commerce_v1d_test");
+  assert.equal(identity[0].user, process.env.COMMERCE_TEST_DATABASE_USER ?? "fafo_v1d_test");
+
+  const runtime = createCommerceRuntime(projectEnvironment(), prisma);
+  const paymentId = `${externalPrefix}-p`;
+  const checkoutId = `${externalPrefix}-c`;
+  const attemptId = `${externalPrefix}-a`;
+  const prepared = await runtime.preparePayPalOrder({
+    amountMinor: 100,
+    currency: "CAD",
+    idempotencyKey: `${externalPrefix}-prepare`,
+    correlation: {
+      tenantId: externalTenantId,
+      paymentId,
+      paymentAttemptId: attemptId,
+      checkoutId,
+    },
+    returnUrl: "http://localhost:3000/paypal/return",
+    cancelUrl: "http://localhost:3000/paypal/cancel",
+  });
+  assert.ok(prepared.orderId);
+  assert.equal(new URL(prepared.payerActionUrl).hostname.endsWith("sandbox.paypal.com"), true);
+
+  const evidence = await runtime.payments.authorize({
+    tenantId: externalTenantId,
+    paymentId,
+    checkoutId,
+    attemptId,
+    sequence: 1,
+    provider: "paypal",
+    method: "paypal-wallet",
+    origin: "INITIAL",
+    amount: createMoney(100, "CAD"),
+    paymentMethodReference: prepared.orderId,
+    idempotencyKey: `${externalPrefix}-authorize`,
+    occurredAt: new Date().toISOString(),
+  });
+  assert.equal(evidence.state, "REQUIRES_ACTION");
+
+  const attempts = await runtime.commerce.paymentAttempts(externalTenantId, paymentId);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].state, "REQUIRES_ACTION");
+  const events = await runtime.commerce.events(externalTenantId, paymentId);
+  assert.equal(events.some(({ eventType }) => eventType === "commerce.payment.provider_evidence"), true);
+  assert.equal(events.some(({ eventType }) => eventType === "commerce.checkout.authentication_started"), true);
 });
