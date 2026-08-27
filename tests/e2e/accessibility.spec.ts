@@ -15,7 +15,10 @@ const representativeRoutes = [
 for (const path of representativeRoutes) {
   test(`${path} has no automatically detectable WCAG A/AA violations`, async ({ page }) => {
     await page.goto(path, { waitUntil: "networkidle" });
-    await page.locator(".loading-screen").waitFor({ state: "detached", timeout: 7_000 }).catch(() => {});
+    if (path === "/") {
+      await page.getByRole("button", { name: "Enter FAFO Nation" }).click();
+      await page.locator(".loading-screen").waitFor({ state: "detached", timeout: 7_000 });
+    }
 
     const axe = new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]);
