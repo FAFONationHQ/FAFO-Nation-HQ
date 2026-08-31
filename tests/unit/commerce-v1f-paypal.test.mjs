@@ -23,6 +23,8 @@ import {
   createPayPalOperationalEvent,
   decodePayPalCorrelation,
   encodePayPalCorrelation,
+  loadPayPalConfiguration,
+  loadPayPalCredentials,
   loadPayPalSandboxCredentials,
   loadPayPalSandboxConfiguration,
   normalizePayPalWebhook,
@@ -103,6 +105,7 @@ class FakePayPalGateway {
   throwAfterAuthorization = false;
   throwAfterCapture = false;
   signatureValid = true;
+  webhookVerification;
 
   async authorize(command) {
     this.authorizeCalls += 1;
@@ -140,7 +143,8 @@ class FakePayPalGateway {
     return result;
   }
 
-  async verifyWebhookSignature() {
+  async verifyWebhookSignature(input) {
+    this.webhookVerification = input;
     return this.signatureValid;
   }
 }
@@ -308,26 +312,58 @@ test("contained PayPal module refuses economic work and restoration requires val
   );
 });
 
-test("PayPal configuration accepts sandbox only and fails closed otherwise", () => {
+test("PayPal configuration isolates Sandbox and LIVE identities while preserving safe Sandbox defaults", () => {
   assert.throws(() => loadPayPalSandboxConfiguration({}), PayPalConfigurationError);
-  const valid = {
-    PAYPAL_MODE: "SANDBOX",
-    PAYPAL_CLIENT_ID: "sandbox-client-id",
-    PAYPAL_CLIENT_SECRET: "sandbox-client-secret",
-    PAYPAL_WEBHOOK_ID: "WEBHOOKID123",
+  const sandbox = {
+    PAYPAL_SANDBOX_CLIENT_ID: "sandbox-client-id",
+    PAYPAL_SANDBOX_CLIENT_SECRET: "sandbox-client-secret",
+    PAYPAL_SANDBOX_WEBHOOK_ID: "SANDBOXWEBHOOK123",
   };
-  assert.equal(loadPayPalSandboxConfiguration(valid).mode, "SANDBOX");
-  assert.equal(loadPayPalSandboxCredentials({
-    PAYPAL_CLIENT_ID: valid.PAYPAL_CLIENT_ID,
-    PAYPAL_CLIENT_SECRET: valid.PAYPAL_CLIENT_SECRET,
-  }).mode, "SANDBOX");
+  const live = {
+    PAYPAL_LIVE_CLIENT_ID: "live-client-id",
+    PAYPAL_LIVE_CLIENT_SECRET: "live-client-secret",
+    PAYPAL_LIVE_WEBHOOK_ID: "LIVEWEBHOOK123",
+  };
+  const defaulted = loadPayPalConfiguration(sandbox);
+  assert.equal(defaulted.mode, "SANDBOX");
+  assert.equal(defaulted.apiBaseUrl, "https://api-m.sandbox.paypal.com");
+  assert.equal(defaulted.webhookId, sandbox.PAYPAL_SANDBOX_WEBHOOK_ID);
+  const legacySandbox = {
+    PAYPAL_CLIENT_ID: sandbox.PAYPAL_SANDBOX_CLIENT_ID,
+    PAYPAL_CLIENT_SECRET: sandbox.PAYPAL_SANDBOX_CLIENT_SECRET,
+    PAYPAL_WEBHOOK_ID: sandbox.PAYPAL_SANDBOX_WEBHOOK_ID,
+  };
+  assert.equal(loadPayPalSandboxCredentials(legacySandbox).mode, "SANDBOX");
+  assert.equal(loadPayPalSandboxConfiguration(legacySandbox).webhookId, legacySandbox.PAYPAL_WEBHOOK_ID);
+  const liveConfiguration = loadPayPalConfiguration({ PAYPAL_MODE: "LIVE", ...sandbox, ...live });
+  assert.equal(liveConfiguration.mode, "LIVE");
+  assert.equal(liveConfiguration.apiBaseUrl, "https://api-m.paypal.com");
+  assert.equal(liveConfiguration.clientId, live.PAYPAL_LIVE_CLIENT_ID);
+  assert.equal(liveConfiguration.clientSecret, live.PAYPAL_LIVE_CLIENT_SECRET);
+  assert.equal(liveConfiguration.webhookId, live.PAYPAL_LIVE_WEBHOOK_ID);
   assert.throws(
-    () => loadPayPalSandboxConfiguration({ ...valid, PAYPAL_MODE: "LIVE" }),
+    () => loadPayPalSandboxConfiguration({ PAYPAL_MODE: "LIVE", ...live }),
     (error) => error.code === "LIVE_CREDENTIAL",
   );
   assert.throws(
-    () => loadPayPalSandboxConfiguration({ ...valid, PAYPAL_MODE: "anything" }),
+    () => loadPayPalConfiguration({ ...sandbox, PAYPAL_MODE: "anything" }),
     (error) => error.code === "AMBIGUOUS",
+  );
+  assert.throws(
+    () => loadPayPalConfiguration({ PAYPAL_MODE: "LIVE", ...sandbox }),
+    (error) => error.code === "MISSING",
+  );
+  assert.throws(
+    () => loadPayPalConfiguration({ PAYPAL_MODE: "LIVE", ...legacySandbox }),
+    (error) => error.code === "MISSING",
+  );
+  assert.throws(
+    () => loadPayPalConfiguration({ PAYPAL_MODE: "LIVE", ...live, PAYPAL_LIVE_WEBHOOK_ID: undefined }),
+    (error) => error.code === "MISSING",
+  );
+  assert.throws(
+    () => loadPayPalConfiguration({ ...sandbox, PAYPAL_SANDBOX_WEBHOOK_ID: undefined, ...live }),
+    (error) => error.code === "MISSING",
   );
 });
 
@@ -336,8 +372,8 @@ test("application Commerce composition registers PayPal beside Stripe without du
     STRIPE_MODE: "TEST",
     STRIPE_SECRET_KEY: `sk_test_${randomUUID().replaceAll("-", "")}`,
     STRIPE_WEBHOOK_SECRET: `whsec_${randomUUID().replaceAll("-", "")}`,
-    PAYPAL_CLIENT_ID: "sandbox-client-id",
-    PAYPAL_CLIENT_SECRET: "sandbox-client-secret",
+    PAYPAL_SANDBOX_CLIENT_ID: "sandbox-client-id",
+    PAYPAL_SANDBOX_CLIENT_SECRET: "sandbox-client-secret",
   });
   assert.equal(runtime.providers.require("paypal").manifest.id, paypalModuleManifest.id);
   assert.equal(runtime.providers.require("stripe").manifest.id, "stripe-payments");
@@ -369,7 +405,19 @@ const jsonResponse = (payload, status = 200) => new Response(JSON.stringify(payl
   headers: { "Content-Type": "application/json" },
 });
 
-const oauth = () => jsonResponse({ access_token: "sandbox-access-token", expires_in: 3600 });
+const oauth = () => jsonResponse({ access_token: "test-access-token", expires_in: 3600 });
+
+const sandboxGatewayCredentials = loadPayPalCredentials({
+  PAYPAL_MODE: "SANDBOX",
+  PAYPAL_SANDBOX_CLIENT_ID: "sandbox-client",
+  PAYPAL_SANDBOX_CLIENT_SECRET: "sandbox-secret",
+});
+
+const liveGatewayCredentials = loadPayPalCredentials({
+  PAYPAL_MODE: "LIVE",
+  PAYPAL_LIVE_CLIENT_ID: "live-client",
+  PAYPAL_LIVE_CLIENT_SECRET: "live-secret",
+});
 
 const correlation = {
   tenantId: "tenant-a",
@@ -404,7 +452,7 @@ test("PayPal SDK gateway creates only sandbox AUTHORIZE orders with stable reque
       links: [{ rel: "payer-action", href: "https://www.sandbox.paypal.com/checkoutnow?token=A" }],
     }, 201),
   ];
-  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+  const gateway = new PayPalSdkGateway(sandboxGatewayCredentials, async (url, init) => {
     calls.push({ url, init });
     return responses.shift();
   });
@@ -428,6 +476,34 @@ test("PayPal SDK gateway creates only sandbox AUTHORIZE orders with stable reque
   assert.deepEqual(decodePayPalCorrelation(body.purchase_units[0].custom_id), correlation);
 });
 
+test("PayPal SDK gateway selects the LIVE endpoint for OAuth and Orders v2", async () => {
+  const calls = [];
+  const responses = [oauth(), jsonResponse({
+    id: "PAYPAL-LIVE-ORDER-A",
+    status: "CREATED",
+    links: [{ rel: "payer-action", href: "https://www.paypal.com/checkoutnow?token=A" }],
+  }, 201)];
+  const gateway = new PayPalSdkGateway(liveGatewayCredentials, async (url, init) => {
+    calls.push({ url, init });
+    return responses.shift();
+  });
+
+  const result = await gateway.createOrder({
+    amountMinor: 100,
+    currency: "CAD",
+    idempotencyKey: "live-create-order-a",
+    correlation,
+    returnUrl: "https://shop.example.test/paypal/return",
+    cancelUrl: "https://shop.example.test/paypal/cancel",
+  });
+
+  assert.equal(result.orderId, "PAYPAL-LIVE-ORDER-A");
+  assert.deepEqual(calls.map(({ url }) => url), [
+    "https://api-m.paypal.com/v1/oauth2/token",
+    "https://api-m.paypal.com/v2/checkout/orders",
+  ]);
+});
+
 test("PayPal SDK gateway validates amount and tenant correlation before authorization", async () => {
   const calls = [];
   const responses = [oauth(), jsonResponse(approvedOrder({
@@ -436,7 +512,7 @@ test("PayPal SDK gateway validates amount and tenant correlation before authoriz
       amount: { currency_code: "CAD", value: "25.00" },
     }],
   }))];
-  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+  const gateway = new PayPalSdkGateway(sandboxGatewayCredentials, async (url, init) => {
     calls.push({ url, init });
     return responses.shift();
   });
@@ -467,7 +543,7 @@ test("PayPal SDK gateway authorizes approved order using one sandbox idempotency
       }],
     }, 201),
   ];
-  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+  const gateway = new PayPalSdkGateway(sandboxGatewayCredentials, async (url, init) => {
     calls.push({ url, init });
     return responses.shift();
   });
@@ -503,7 +579,7 @@ test("PayPal SDK gateway resolves a losing authorization conflict by provider re
     }, 422),
     jsonResponse(authorizedOrder),
   ];
-  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+  const gateway = new PayPalSdkGateway(sandboxGatewayCredentials, async (url, init) => {
     calls.push({ url, init });
     return responses.shift();
   });
@@ -530,7 +606,7 @@ test("PayPal SDK gateway resolves a losing capture conflict by provider readback
     }, 422),
     jsonResponse({ id: "AUTH-A", status: "CAPTURED" }),
   ];
-  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+  const gateway = new PayPalSdkGateway(sandboxGatewayCredentials, async (url, init) => {
     calls.push({ url, init });
     return responses.shift();
   });
@@ -554,7 +630,7 @@ test("PayPal concurrent idempotency conflicts remain UNKNOWN until reconciliatio
     }, 409),
     jsonResponse(approvedOrder()),
   ];
-  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async () => responses.shift());
+  const gateway = new PayPalSdkGateway(sandboxGatewayCredentials, async () => responses.shift());
   const adapter = new PayPalPaymentAdapter(gateway);
   const result = await adapter.authorize(request("concurrent-provider-request", {
     paymentAttemptId: paymentAttemptId("attempt-a"),
@@ -572,6 +648,9 @@ const webhookHeaders = {
   transmissionSignature: "signature-a",
 };
 
+const sandboxWebhookConfiguration = { mode: "SANDBOX", webhookId: "SANDBOXWEBHOOK123" };
+const liveWebhookConfiguration = { mode: "LIVE", webhookId: "LIVEWEBHOOK123" };
+
 const webhookEvent = (overrides = {}) => ({
   id: "WH-EVENT-A",
   event_type: "PAYMENT.CAPTURE.COMPLETED",
@@ -588,8 +667,9 @@ const webhookEvent = (overrides = {}) => ({
 test("PayPal webhook is normalized only after provider postback verification", async () => {
   const gateway = new FakePayPalGateway();
   const payload = JSON.stringify(webhookEvent());
-  const verified = await verifyPayPalWebhook(gateway, payload, webhookHeaders, "WEBHOOKID123");
+  const verified = await verifyPayPalWebhook(gateway, payload, webhookHeaders, sandboxWebhookConfiguration);
   const normalized = normalizePayPalWebhook(verified);
+  assert.equal(gateway.webhookVerification.webhookId, sandboxWebhookConfiguration.webhookId);
   assert.equal(normalized.providerObjectId, "AUTH-A");
   assert.equal(normalized.targetAttemptState, "CAPTURED");
   assert.equal(normalized.targetPaymentState, "CAPTURED");
@@ -597,30 +677,49 @@ test("PayPal webhook is normalized only after provider postback verification", a
   assert.equal(paypalCanonicalEvent(normalized).sourceModule, "paypal-payments");
 });
 
+test("PayPal webhook accepts LIVE certificate hosts with the isolated LIVE webhook identity", async () => {
+  const gateway = new FakePayPalGateway();
+  await verifyPayPalWebhook(
+    gateway,
+    JSON.stringify(webhookEvent()),
+    { ...webhookHeaders, certUrl: "https://api-m.paypal.com/v1/notifications/certs/CERT-A" },
+    liveWebhookConfiguration,
+  );
+  assert.equal(gateway.webhookVerification.webhookId, liveWebhookConfiguration.webhookId);
+});
+
 test("invalid PayPal signatures, malformed bodies, oversized bodies, and hostile cert URLs fail closed", async () => {
   const gateway = new FakePayPalGateway();
   gateway.signatureValid = false;
   await assert.rejects(
-    verifyPayPalWebhook(gateway, JSON.stringify(webhookEvent()), webhookHeaders, "WEBHOOKID123"),
+    verifyPayPalWebhook(gateway, JSON.stringify(webhookEvent()), webhookHeaders, sandboxWebhookConfiguration),
     (error) => error instanceof PayPalWebhookError && error.code === "INVALID_SIGNATURE",
   );
   await assert.rejects(
-    verifyPayPalWebhook(gateway, "{not-json", webhookHeaders, "WEBHOOKID123"),
+    verifyPayPalWebhook(gateway, "{not-json", webhookHeaders, sandboxWebhookConfiguration),
     (error) => error.code === "MALFORMED_EVENT",
   );
   await assert.rejects(
-    verifyPayPalWebhook(gateway, "x".repeat(256 * 1024 + 1), webhookHeaders, "WEBHOOKID123"),
+    verifyPayPalWebhook(
+      gateway,
+      "x".repeat(256 * 1024 + 1),
+      webhookHeaders,
+      sandboxWebhookConfiguration,
+    ),
     (error) => error.code === "PAYLOAD_TOO_LARGE",
   );
+  gateway.signatureValid = true;
+  gateway.webhookVerification = undefined;
   await assert.rejects(
     verifyPayPalWebhook(
       gateway,
       JSON.stringify(webhookEvent()),
       { ...webhookHeaders, certUrl: "https://attacker.example/cert" },
-      "WEBHOOKID123",
+      sandboxWebhookConfiguration,
     ),
     (error) => error.code === "INVALID_SIGNATURE",
   );
+  assert.equal(gateway.webhookVerification, undefined);
 });
 
 test("PayPal webhook rejects missing correlation and preserves signed tenant scope", () => {

@@ -1,7 +1,10 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
-export const PAYPAL_SANDBOX_BASE_URL = "https://api-m.sandbox.paypal.com" as const;
+import { PAYPAL_API_BASE_URLS, type PayPalCredentials } from "./configuration.ts";
+
+export const PAYPAL_SANDBOX_BASE_URL = PAYPAL_API_BASE_URLS.SANDBOX;
+export const PAYPAL_LIVE_BASE_URL = PAYPAL_API_BASE_URLS.LIVE;
 
 type JsonRecord = Record<string, unknown>;
 type Fetcher = typeof fetch;
@@ -188,8 +191,7 @@ export class PayPalSdkGateway implements PayPalApplicationGateway {
   private tokenRequest?: Promise<string>;
 
   constructor(
-    private readonly clientId: string,
-    private readonly clientSecret: string,
+    private readonly configuration: PayPalCredentials,
     private readonly fetcher: Fetcher = fetch,
     private readonly now: () => number = Date.now,
   ) {}
@@ -200,10 +202,13 @@ export class PayPalSdkGateway implements PayPalApplicationGateway {
     this.tokenRequest = (async () => {
       let response: Response;
       try {
-        response = await this.fetcher(`${PAYPAL_SANDBOX_BASE_URL}/v1/oauth2/token`, {
+        response = await this.fetcher(`${this.configuration.apiBaseUrl}/v1/oauth2/token`, {
           method: "POST",
           headers: {
-            Authorization: `Basic ${Buffer.from(`${this.clientId}:${this.clientSecret}`, "utf8").toString("base64")}`,
+            Authorization: `Basic ${Buffer.from(
+              `${this.configuration.clientId}:${this.configuration.clientSecret}`,
+              "utf8",
+            ).toString("base64")}`,
             "Content-Type": "application/x-www-form-urlencoded",
           },
           body: "grant_type=client_credentials",
@@ -245,7 +250,7 @@ export class PayPalSdkGateway implements PayPalApplicationGateway {
     const economic = input.economic ?? false;
     let response: Response;
     try {
-      response = await this.fetcher(`${PAYPAL_SANDBOX_BASE_URL}${path}`, {
+      response = await this.fetcher(`${this.configuration.apiBaseUrl}${path}`, {
         method: input.method ?? "GET",
         headers: {
           Authorization: `Bearer ${token}`,

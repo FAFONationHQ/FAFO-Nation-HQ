@@ -17,8 +17,8 @@ import {
 } from "./integrations/stripe/index.ts";
 import {
   createPayPalOperationalEvent,
-  loadPayPalSandboxConfiguration,
-  loadPayPalSandboxCredentials,
+  loadOptionalPayPalCredentials,
+  loadPayPalConfiguration,
   normalizePayPalWebhook,
   paypalCanonicalEvent,
   paypalModuleManifest,
@@ -66,12 +66,9 @@ export function createCommerceRuntime(
 ): CommerceRuntime {
   const configuration = loadStripeTestConfiguration(environment);
   const gateway = new StripeSdkGateway(configuration.secretKey);
-  const paypalCredentials = environment.PAYPAL_CLIENT_ID?.trim()
-    && environment.PAYPAL_CLIENT_SECRET?.trim()
-    ? loadPayPalSandboxCredentials(environment)
-    : undefined;
+  const paypalCredentials = loadOptionalPayPalCredentials(environment);
   const paypalGateway = options.paypalGateway ?? (paypalCredentials
-    ? new PayPalSdkGateway(paypalCredentials.clientId, paypalCredentials.clientSecret)
+    ? new PayPalSdkGateway(paypalCredentials)
     : undefined);
   const commerce = new PrismaCommerceAdapter(client);
   const health = new PrismaModuleHealthRepository(client);
@@ -143,12 +140,12 @@ export function createCommerceRuntime(
     rawBody: string,
     headers: PayPalWebhookHeaders,
   ): Promise<ProviderEventDisposition> => {
-    const paypalConfiguration = loadPayPalSandboxConfiguration(environment);
+    const paypalConfiguration = loadPayPalConfiguration(environment);
     const verified = await verifyPayPalWebhook(
       requirePayPalGateway(),
       rawBody,
       headers,
-      paypalConfiguration.webhookId,
+      paypalConfiguration,
     );
     const normalized = normalizePayPalWebhook(verified);
     const disposition = await commerce.applyProviderPaymentEvent({

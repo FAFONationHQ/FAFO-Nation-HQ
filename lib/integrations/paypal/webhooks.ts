@@ -1,6 +1,7 @@
 import { createPlatformEvent } from "../../foundation/events.ts";
 import type { PersistedEvent } from "../../foundation/commerce/persistence.ts";
 import type { PaymentAttemptState, PaymentState } from "../../foundation/commerce/core.ts";
+import type { PayPalConfiguration } from "./configuration.ts";
 import { decodePayPalCorrelation, type PayPalGateway } from "./gateway.ts";
 import { PAYPAL_MODULE_ID } from "./module.ts";
 
@@ -75,11 +76,16 @@ const parseEvent = (payload: string): JsonRecord => {
   }
 };
 
+const PAYPAL_CERTIFICATE_HOSTS = Object.freeze({
+  SANDBOX: Object.freeze(["api-m.sandbox.paypal.com", "api.sandbox.paypal.com"]),
+  LIVE: Object.freeze(["api-m.paypal.com", "api.paypal.com"]),
+} as const);
+
 export async function verifyPayPalWebhook(
   gateway: Pick<PayPalGateway, "verifyWebhookSignature">,
   payload: string,
   headers: PayPalWebhookHeaders,
-  webhookId: string,
+  configuration: Pick<PayPalConfiguration, "mode" | "webhookId">,
 ): Promise<JsonRecord> {
   const event = parseEvent(payload);
   const certUrl = requiredHeader(headers.certUrl, 500);
@@ -88,7 +94,7 @@ export async function verifyPayPalWebhook(
     const hostname = parsed.hostname.toLowerCase();
     if (
       parsed.protocol !== "https:"
-      || (hostname !== "api-m.sandbox.paypal.com" && hostname !== "api.sandbox.paypal.com")
+      || !PAYPAL_CERTIFICATE_HOSTS[configuration.mode].includes(hostname as never)
     ) {
       throw new Error("unexpected certificate host");
     }
@@ -101,7 +107,7 @@ export async function verifyPayPalWebhook(
     certUrl,
     authAlgorithm: requiredHeader(headers.authAlgorithm, 100),
     transmissionSignature: requiredHeader(headers.transmissionSignature, 500),
-    webhookId,
+    webhookId: configuration.webhookId,
     event,
   });
   if (!verified) throw new PayPalWebhookError("INVALID_SIGNATURE");
