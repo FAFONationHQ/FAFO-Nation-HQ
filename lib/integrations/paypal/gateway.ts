@@ -343,31 +343,63 @@ export class PayPalSdkGateway implements PayPalApplicationGateway {
       return Object.freeze({ id: command.paypalOrderId, kind: "ORDER", status });
     }
     if (status !== "APPROVED") throw new PayPalGatewayError("ORDER_NOT_AUTHORIZABLE", 0, false);
-    const authorized = await this.request(
-      `/v2/checkout/orders/${encodeURIComponent(command.paypalOrderId)}/authorize`,
-      {
-        method: "POST",
-        requestId: stableRequestId("authorize", command.idempotencyKey),
-        economic: true,
-        body: {},
-      },
-    );
+    let authorized: JsonRecord;
+    try {
+      authorized = await this.request(
+        `/v2/checkout/orders/${encodeURIComponent(command.paypalOrderId)}/authorize`,
+        {
+          method: "POST",
+          requestId: stableRequestId("authorize", command.idempotencyKey),
+          economic: true,
+          body: {},
+        },
+      );
+    } catch (error) {
+      if (
+        error instanceof PayPalGatewayError
+        && ["ORDER_ALREADY_AUTHORIZED", "PREVIOUS_REQUEST_IN_PROGRESS"].includes(error.code)
+      ) {
+        const readback = await this.request(
+          `/v2/checkout/orders/${encodeURIComponent(command.paypalOrderId)}`,
+        );
+        this.assertOrder(command, readback);
+        const existingAuthorization = paymentFromOrder(readback);
+        if (existingAuthorization) return existingAuthorization;
+      }
+      throw error;
+    }
     const result = paymentFromOrder(authorized);
     if (!result) throw new PayPalGatewayError("MALFORMED_RESPONSE", 200, true);
     return result;
   }
 
   async capture(authorizationId: string, idempotencyKey: string): Promise<PayPalPaymentEvidence> {
-    const payload = await this.request(
-      `/v2/payments/authorizations/${encodeURIComponent(authorizationId)}/capture`,
-      {
-        method: "POST",
-        requestId: stableRequestId("capture", idempotencyKey),
-        economic: true,
-        body: { final_capture: true },
-      },
-    );
-    return evidence(payload, "CAPTURE");
+    try {
+      const payload = await this.request(
+        `/v2/payments/authorizations/${encodeURIComponent(authorizationId)}/capture`,
+        {
+          method: "POST",
+          requestId: stableRequestId("capture", idempotencyKey),
+          economic: true,
+          body: { final_capture: true },
+        },
+      );
+      return evidence(payload, "CAPTURE");
+    } catch (error) {
+      if (
+        error instanceof PayPalGatewayError
+        && [
+          "AUTHORIZATION_ALREADY_CAPTURED",
+          "ORDER_ALREADY_CAPTURED",
+          "PREVIOUSLY_CAPTURED",
+          "PREVIOUS_REQUEST_IN_PROGRESS",
+        ].includes(error.code)
+      ) {
+        const existingAuthorization = await this.retrieveAuthorization(authorizationId);
+        if (existingAuthorization.status === "CAPTURED") return existingAuthorization;
+      }
+      throw error;
+    }
   }
 
   async retrieveAuthorization(authorizationId: string): Promise<PayPalPaymentEvidence> {

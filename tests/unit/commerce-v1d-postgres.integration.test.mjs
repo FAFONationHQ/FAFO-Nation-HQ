@@ -752,6 +752,35 @@ test("durable module health enforces validated recovery and shared Ops ingestion
   const opened = await ops.ingest(redFlag);
   assert.equal(opened.state, "OPEN");
   assert.equal(opened.restrictedContextRef, id("ops-restricted-context"));
+  const resolved = await ops.transitionCase({
+    sourceEventId: redFlag.eventId,
+    sourceModule: redFlag.sourceModule,
+    scope: redFlag.scope,
+    state: "RESOLVED",
+    changedAt: "2026-08-23T18:43:01.000Z",
+  });
+  assert.equal(resolved.state, "RESOLVED");
+  assert.equal((await ops.transitionCase({
+    sourceEventId: redFlag.eventId,
+    sourceModule: redFlag.sourceModule,
+    scope: redFlag.scope,
+    state: "VALIDATED",
+    changedAt: "2026-08-23T18:43:02.000Z",
+  })).state, "VALIDATED");
+  assert.equal((await ops.transitionCase({
+    sourceEventId: redFlag.eventId,
+    sourceModule: redFlag.sourceModule,
+    scope: redFlag.scope,
+    state: "RESTORED",
+    changedAt: "2026-08-23T18:43:03.000Z",
+  })).state, "RESTORED");
+  assert.equal((await ops.transitionCase({
+    sourceEventId: redFlag.eventId,
+    sourceModule: redFlag.sourceModule,
+    scope: redFlag.scope,
+    state: "RESTORED",
+    changedAt: "2026-08-23T18:43:04.000Z",
+  })).state, "RESTORED");
   assert.equal((await prisma.platformOpsEvent.findMany({
     where: { tenantId: tenantA },
     orderBy: { createdAt: "asc" },
@@ -1012,6 +1041,56 @@ test("application webhook runtime contains only PayPal and opens Code Red on imp
   const codeRed = await prisma.platformOpsEvent.findUnique({ where: { sourceEventId } });
   assert.equal(codeRed.severity, "CODE_RED");
   assert.equal(codeRed.caseState, "OPEN");
+  assert.equal(await prisma.platformOpsEvent.count({ where: { sourceEventId } }), 1);
+  assert.equal((await db.getPayment(runtimeTenant, payment.id)).state, "CAPTURED");
+
+  const incidentScope = tenantScope(runtimeTenant);
+  assert.equal((await runtime.ops.transitionCase({
+    sourceEventId,
+    sourceModule: "paypal-payments",
+    scope: incidentScope,
+    state: "RESOLVED",
+    changedAt: "2026-08-24T02:00:03.000Z",
+  })).state, "RESOLVED");
+  const contained = await runtime.health.current("paypal-payments", runtimeTenant);
+  const validating = await runtime.health.transition({
+    ...contained,
+    state: "RECOVERY_VALIDATION",
+    initiatedBy: "OPERATOR",
+    changedAt: "2026-08-24T02:00:04.000Z",
+  });
+  assert.equal((await runtime.ops.transitionCase({
+    sourceEventId,
+    sourceModule: "paypal-payments",
+    scope: incidentScope,
+    state: "VALIDATED",
+    changedAt: "2026-08-24T02:00:05.000Z",
+  })).state, "VALIDATED");
+  assert.equal((await runtime.health.transition({
+    ...validating,
+    state: "ACTIVE",
+    initiatedBy: "OPERATOR",
+    changedAt: "2026-08-24T02:00:06.000Z",
+    recoveryValidation: {
+      outcome: "PASSED",
+      validatedAt: "2026-08-24T02:00:06.000Z",
+      validatorRef: id("paypal-recovery-validation"),
+    },
+  })).state, "ACTIVE");
+  assert.equal((await runtime.ops.transitionCase({
+    sourceEventId,
+    sourceModule: "paypal-payments",
+    scope: incidentScope,
+    state: "RESTORED",
+    changedAt: "2026-08-24T02:00:07.000Z",
+  })).state, "RESTORED");
+  assert.equal(await runtime.ingestPayPalWebhook(payload, headers), "DUPLICATE");
+  assert.equal((await runtime.health.current("paypal-payments", runtimeTenant)).state, "ACTIVE");
+  assert.equal((await runtime.ops.currentCase({
+    sourceEventId,
+    sourceModule: "paypal-payments",
+    scope: incidentScope,
+  })).state, "RESTORED");
   assert.equal(await prisma.platformOpsEvent.count({ where: { sourceEventId } }), 1);
   assert.equal((await db.getPayment(runtimeTenant, payment.id)).state, "CAPTURED");
 });

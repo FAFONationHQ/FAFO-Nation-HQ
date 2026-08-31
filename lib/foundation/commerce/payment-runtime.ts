@@ -338,25 +338,30 @@ export class PaymentOrchestrationService {
       metadata: { provider: input.provider, method: input.method, origin: input.origin },
       provenance: { kind: "SYSTEM" },
     });
-    const attempt = await this.persistence.createPaymentAttempt({
-      tenantId: input.tenantId,
-      id: input.attemptId,
-      paymentId: input.paymentId,
-      checkoutId: input.checkoutId,
-      orderId: input.orderId,
-      sequence: input.sequence,
-      provider: input.provider,
-      method: input.method,
-      origin: input.origin,
-      previousAttemptId: input.previousAttemptId,
-      state: "ATTEMPTED",
-      idempotencyKey: input.idempotencyKey,
-      reconciliation: "PENDING",
-      event: persisted(attemptEvent, input.paymentId, input.sequence * 100, {
+    const attempt = phase === "RECONCILE_AUTHORIZATION"
+      ? await this.persistence.getPaymentAttempt(input.tenantId, input.attemptId)
+      : await this.persistence.createPaymentAttempt({
+        tenantId: input.tenantId,
+        id: input.attemptId,
+        paymentId: input.paymentId,
+        checkoutId: input.checkoutId,
+        orderId: input.orderId,
+        sequence: input.sequence,
         provider: input.provider,
         method: input.method,
-      }),
-    });
+        origin: input.origin,
+        previousAttemptId: input.previousAttemptId,
+        state: "ATTEMPTED",
+        idempotencyKey: input.idempotencyKey,
+        reconciliation: "PENDING",
+        event: persisted(attemptEvent, input.paymentId, input.sequence * 100, {
+          provider: input.provider,
+          method: input.method,
+        }),
+      });
+    if (!attempt || attempt.paymentId !== input.paymentId || attempt.provider !== input.provider) {
+      throw new Error("Payment attempt is not available in the requested tenant/provider scope.");
+    }
     await this.emitTelemetry(
       input,
       input.origin === "METHOD_SWITCH" ? "METHOD_SWITCHED" : "METHOD_SELECTED",

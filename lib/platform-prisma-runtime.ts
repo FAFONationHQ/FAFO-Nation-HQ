@@ -7,7 +7,14 @@ import {
   type ModuleHealthRepository,
   type ModuleHealthSnapshot,
 } from "./foundation/modules.ts";
-import type { OpsCaseReference, OpsEventIngestionPort } from "./foundation/ops.ts";
+import type {
+  OpsCaseManagementPort,
+  OpsCaseLookup,
+  OpsCaseReference,
+  OpsCaseState,
+  OpsCaseTransition,
+  OpsEventIngestionPort,
+} from "./foundation/ops.ts";
 import { globalScope, scopeKey, tenantScope } from "./foundation/scope.ts";
 
 const json = (value: unknown): Prisma.InputJsonValue =>
@@ -113,7 +120,40 @@ export class PrismaModuleHealthRepository implements ModuleHealthRepository {
 }
 
 /** One shared durable Ops ingestion path; General events remain evidence without opening a case. */
-export class PrismaOpsEventIngestion implements OpsEventIngestionPort {
+const OPS_CASE_TRANSITIONS: Readonly<Record<OpsCaseState, readonly OpsCaseState[]>> = {
+  OPEN: ["ACKNOWLEDGED", "RESOLVED"],
+  ACKNOWLEDGED: ["ASSIGNED", "RESOLVED"],
+  ASSIGNED: ["RESOLVED"],
+  RESOLVED: ["VALIDATED"],
+  VALIDATED: ["RESTORED"],
+  RESTORED: [],
+};
+
+type OpsCaseRow = Readonly<{
+  id: string;
+  sourceEventId: string;
+  sourceModule: string;
+  scopeKey: string;
+  tenantId: string | null;
+  severity: string;
+  caseState: string | null;
+  restrictedContextRef: string | null;
+}>;
+
+const opsCaseReference = (
+  row: OpsCaseRow,
+  input: OpsCaseLookup,
+): OpsCaseReference | null => row.caseState ? Object.freeze({
+  caseId: row.id,
+  sourceEventId: row.sourceEventId,
+  sourceModule: input.sourceModule,
+  scope: input.scope,
+  severity: row.severity as OpsCaseReference["severity"],
+  state: row.caseState as OpsCaseState,
+  restrictedContextRef: row.restrictedContextRef ?? undefined,
+}) : null;
+
+export class PrismaOpsEventIngestion implements OpsEventIngestionPort, OpsCaseManagementPort {
   constructor(private readonly client: PrismaClient) {}
 
   async ingest(event: PlatformEventEnvelope): Promise<OpsCaseReference | null> {
@@ -155,5 +195,59 @@ export class PrismaOpsEventIngestion implements OpsEventIngestionPort {
       state: caseState,
       restrictedContextRef: event.restrictedContextRef,
     }) : null;
+  }
+
+  async currentCase(input: OpsCaseLookup): Promise<OpsCaseReference | null> {
+    const row = await this.client.platformOpsEvent.findUnique({
+      where: { sourceEventId: input.sourceEventId },
+    });
+    const expectedScope = scopeKey(input.scope);
+    const expectedTenantId = input.scope.kind === "TENANT" ? input.scope.tenantId : null;
+    if (!row) return null;
+    if (
+      row.sourceModule !== input.sourceModule
+      || row.scopeKey !== expectedScope
+      || row.tenantId !== expectedTenantId
+    ) {
+      throw new ModuleCompositionError("Ops case is unavailable in the requested scope or module.");
+    }
+    return opsCaseReference(row, input);
+  }
+
+  async transitionCase(input: OpsCaseTransition): Promise<OpsCaseReference> {
+    const row = await this.client.platformOpsEvent.findUnique({
+      where: { sourceEventId: input.sourceEventId },
+    });
+    const expectedScope = scopeKey(input.scope);
+    const expectedTenantId = input.scope.kind === "TENANT" ? input.scope.tenantId : null;
+    if (
+      !row
+      || row.sourceModule !== input.sourceModule
+      || row.scopeKey !== expectedScope
+      || row.tenantId !== expectedTenantId
+      || !row.caseState
+    ) {
+      throw new ModuleCompositionError("Ops case is unavailable in the requested scope or module.");
+    }
+    const currentState = row.caseState as OpsCaseState;
+    if (currentState !== input.state) {
+      if (!OPS_CASE_TRANSITIONS[currentState]?.includes(input.state)) {
+        throw new ModuleCompositionError("Ops case transition is not allowed.");
+      }
+      const changedAt = new Date(input.changedAt);
+      if (!Number.isFinite(changedAt.getTime())) {
+        throw new ModuleCompositionError("Ops case transition timestamp is invalid.");
+      }
+      const changed = await this.client.platformOpsEvent.updateMany({
+        where: { id: row.id, caseState: currentState },
+        data: { caseState: input.state, updatedAt: changedAt },
+      });
+      if (changed.count !== 1) {
+        throw new ModuleCompositionError("Concurrent Ops case transition detected.");
+      }
+    }
+    const reference = opsCaseReference({ ...row, caseState: input.state }, input);
+    if (!reference) throw new ModuleCompositionError("Ops case state is unavailable.");
+    return reference;
   }
 }

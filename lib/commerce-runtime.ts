@@ -156,12 +156,20 @@ export function createCommerceRuntime(
       providerOccurredAt: new Date(normalized.providerOccurredAt),
       canonicalEvent: paypalCanonicalEvent(normalized),
     });
+    const duplicateImpossible = disposition === "DUPLICATE" && (await commerce.providerEvents(
+      normalized.tenantId,
+      normalized.attemptId,
+    )).some((event) => event.providerEventId === normalized.providerEventId
+      && event.disposition === "FLAGGED_IMPOSSIBLE");
+    const recoveredIncident = duplicateImpossible
+      ? await ops.currentCase({
+          sourceEventId: `paypal:${normalized.providerEventId}:impossible-transition`,
+          sourceModule: paypalModuleManifest.id,
+          scope: tenantScope(normalized.tenantId),
+        })
+      : null;
     const requiresContainment = disposition === "FLAGGED_IMPOSSIBLE"
-      || disposition === "DUPLICATE" && (await commerce.providerEvents(
-        normalized.tenantId,
-        normalized.attemptId,
-      )).some((event) => event.providerEventId === normalized.providerEventId
-        && event.disposition === "FLAGGED_IMPOSSIBLE");
+      || duplicateImpossible && recoveredIncident?.state !== "RESTORED";
     if (requiresContainment) {
       const occurredAt = new Date().toISOString();
       const current = await health.current(paypalModuleManifest.id, normalized.tenantId);

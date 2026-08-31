@@ -28,6 +28,26 @@ export interface OpsEventIngestionPort {
   ingest(event: PlatformEventEnvelope): Promise<OpsCaseReference | null>;
 }
 
+export type OpsCaseTransition = Readonly<{
+  sourceEventId: string;
+  sourceModule: ModuleId;
+  scope: PlatformScope;
+  state: Exclude<OpsCaseState, "OPEN">;
+  changedAt: string;
+}>;
+
+export type OpsCaseLookup = Readonly<{
+  sourceEventId: string;
+  sourceModule: ModuleId;
+  scope: PlatformScope;
+}>;
+
+/** Durable operator seam for advancing an existing Ops case after evidence-based recovery. */
+export interface OpsCaseManagementPort {
+  currentCase(input: OpsCaseLookup): Promise<OpsCaseReference | null>;
+  transitionCase(input: OpsCaseTransition): Promise<OpsCaseReference>;
+}
+
 export type OpsEscalationRule = Readonly<{
   ruleId: string;
   sourceModule?: ModuleId;

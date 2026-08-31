@@ -484,6 +484,66 @@ test("PayPal SDK gateway authorizes approved order using one sandbox idempotency
   assert.equal(calls.at(-1).init.headers["PayPal-Request-Id"].length <= 38, true);
 });
 
+test("PayPal SDK gateway resolves a losing authorization conflict by provider readback", async () => {
+  const calls = [];
+  const authorizedOrder = {
+    ...approvedOrder({ status: "COMPLETED" }),
+    purchase_units: [{
+      custom_id: encodePayPalCorrelation(correlation),
+      amount: { currency_code: "CAD", value: "25.00" },
+      payments: { authorizations: [{ id: "AUTH-A", status: "CREATED" }] },
+    }],
+  };
+  const responses = [
+    oauth(),
+    jsonResponse(approvedOrder()),
+    jsonResponse({
+      name: "UNPROCESSABLE_ENTITY",
+      details: [{ issue: "ORDER_ALREADY_AUTHORIZED" }],
+    }, 422),
+    jsonResponse(authorizedOrder),
+  ];
+  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+    calls.push({ url, init });
+    return responses.shift();
+  });
+  const result = await gateway.authorize({
+    paypalOrderId: "PAYPAL-ORDER-A",
+    amountMinor: 2500,
+    currency: "CAD",
+    idempotencyKey: "authorize-loser",
+    correlation,
+  });
+  assert.equal(result.id, "AUTH-A");
+  assert.equal(result.kind, "AUTHORIZATION");
+  assert.equal(calls.filter(({ url }) => url.endsWith("/authorize")).length, 1);
+  assert.equal(calls.filter(({ url }) => url.endsWith("/PAYPAL-ORDER-A")).length, 2);
+});
+
+test("PayPal SDK gateway resolves a losing capture conflict by provider readback", async () => {
+  const calls = [];
+  const responses = [
+    oauth(),
+    jsonResponse({
+      name: "UNPROCESSABLE_ENTITY",
+      details: [{ issue: "AUTHORIZATION_ALREADY_CAPTURED" }],
+    }, 422),
+    jsonResponse({ id: "AUTH-A", status: "CAPTURED" }),
+  ];
+  const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async (url, init) => {
+    calls.push({ url, init });
+    return responses.shift();
+  });
+
+  const result = await gateway.capture("AUTH-A", "capture-loser");
+
+  assert.equal(result.id, "AUTH-A");
+  assert.equal(result.kind, "AUTHORIZATION");
+  assert.equal(result.status, "CAPTURED");
+  assert.equal(calls.filter(({ url }) => url.endsWith("/AUTH-A/capture")).length, 1);
+  assert.equal(calls.filter(({ url }) => url.endsWith("/AUTH-A")).length, 1);
+});
+
 test("PayPal concurrent idempotency conflicts remain UNKNOWN until reconciliation", async () => {
   const responses = [
     oauth(),
@@ -492,6 +552,7 @@ test("PayPal concurrent idempotency conflicts remain UNKNOWN until reconciliatio
       name: "RESOURCE_CONFLICT",
       details: [{ issue: "PREVIOUS_REQUEST_IN_PROGRESS" }],
     }, 409),
+    jsonResponse(approvedOrder()),
   ];
   const gateway = new PayPalSdkGateway("sandbox-client", "sandbox-secret", async () => responses.shift());
   const adapter = new PayPalPaymentAdapter(gateway);

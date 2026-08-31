@@ -1,4 +1,5 @@
 import { getCommerceRuntime } from "../../../../lib/commerce-runtime.ts";
+import { PersistenceConflictError } from "../../../../lib/foundation/commerce/persistence.ts";
 import {
   PayPalConfigurationError,
   PayPalGatewayError,
@@ -23,6 +24,9 @@ export async function POST(request: Request): Promise<Response> {
     );
     return Response.json({ received: true, disposition });
   } catch (error) {
+    if (error instanceof PersistenceConflictError && error.code === "TENANT_SCOPE_MISMATCH") {
+      return Response.json({ received: false, error: "UNRESOLVABLE_CORRELATION" });
+    }
     if (error instanceof PayPalWebhookError) {
       return Response.json({ received: false, error: error.code }, { status: 400 });
     }

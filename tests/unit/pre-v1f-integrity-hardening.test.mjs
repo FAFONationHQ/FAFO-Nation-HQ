@@ -9,12 +9,14 @@ import {
   PaymentProviderRegistry,
 } from "../../lib/foundation/commerce/payment-runtime.ts";
 import { defineModuleManifest, ModuleCompositionError } from "../../lib/foundation/modules.ts";
+import { paypalModuleManifest } from "../../lib/integrations/paypal/index.ts";
 import { stripeModuleManifest } from "../../lib/integrations/stripe/index.ts";
 
 class FakePersistence {
   payments = new Map();
   attempts = new Map();
   events = new Map();
+  createPaymentAttemptCalls = 0;
 
   async createPayment(input) {
     const existing = this.payments.get(input.id);
@@ -24,6 +26,7 @@ class FakePersistence {
   }
 
   async createPaymentAttempt(input) {
+    this.createPaymentAttemptCalls += 1;
     const existing = this.attempts.get(input.id);
     if (existing) return existing;
     const { event, ...attempt } = input;
@@ -188,6 +191,42 @@ test("real orchestration emits authentication lifecycle without classifying inte
   assert.equal(types.some((type) => type.includes("technical_failure")), false);
   assert.equal(types.some((type) => type.includes("decline")), false);
   assert.equal(ops.events.length, 0);
+});
+
+test("authorization reconciliation reuses one attempt with different provider request identities", async () => {
+  const persistence = new FakePersistence();
+  const health = new FakeHealth();
+  const ops = new FakeOps();
+  const reconciliationKeys = [];
+  const adapter = {
+    provider: "paypal",
+    async authorize() {
+      return { state: "REQUIRES_ACTION", reconciliation: "FINAL" };
+    },
+    async reconcileAuthorization(input) {
+      reconciliationKeys.push(input.idempotencyKey);
+      return { state: "AUTHORIZED", providerReference: "provider-auth-a", reconciliation: "FINAL" };
+    },
+    async capture() { throw new Error("not used"); },
+    async reconcileCapture() { throw new Error("not used"); },
+  };
+  const service = new PaymentOrchestrationService(
+    new PaymentProviderRegistry([{ manifest: paypalModuleManifest, adapter }]),
+    persistence,
+    health,
+    ops,
+  );
+  const input = authorizationInput({ provider: "paypal", method: "paypal-wallet" });
+  await service.authorize(input);
+  const [first, second] = await Promise.all([
+    service.reconcileAuthorization({ ...input, idempotencyKey: "provider-request-a" }),
+    service.reconcileAuthorization({ ...input, idempotencyKey: "provider-request-b" }),
+  ]);
+  assert.equal(first.state, "AUTHORIZED");
+  assert.equal(second.state, "AUTHORIZED");
+  assert.equal(persistence.createPaymentAttemptCalls, 1);
+  assert.equal(persistence.attempts.size, 1);
+  assert.equal(new Set(reconciliationKeys).size, 2);
 });
 
 test("contained provider refuses economic work while preserving the logical Commerce record", async () => {
