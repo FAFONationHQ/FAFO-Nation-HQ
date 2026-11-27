@@ -4,13 +4,11 @@ import type {
   ProviderCaptureRequest,
   ProviderPaymentEvidence,
 } from "../../foundation/commerce/core.ts";
-import type { ModuleHealthSnapshot } from "../../foundation/modules.ts";
 import type {
   StripeAuthorizationCommand,
   StripeGateway,
   StripeIntentEvidence,
 } from "./gateway.ts";
-import { STRIPE_MODULE_ID, stripeModuleAcceptsEconomicWork } from "./module.ts";
 
 const normalized = (
   intent: StripeIntentEvidence,
@@ -55,15 +53,7 @@ const failureEvidence = (error: unknown): ProviderPaymentEvidence => Object.free
 export class StripePaymentAdapter implements PaymentProviderAdapter {
   readonly provider = "stripe";
 
-  constructor(
-    private readonly gateway: StripeGateway,
-    private readonly health: () => ModuleHealthSnapshot = () => ({
-      moduleId: STRIPE_MODULE_ID,
-      state: "ACTIVE",
-      initiatedBy: "SYSTEM",
-      changedAt: new Date(0).toISOString(),
-    }),
-  ) {}
+  constructor(private readonly gateway: StripeGateway) {}
 
   private command(input: ProviderAuthorizationRequest): StripeAuthorizationCommand {
     return Object.freeze({
@@ -81,17 +71,7 @@ export class StripePaymentAdapter implements PaymentProviderAdapter {
     });
   }
 
-  private available(): ProviderPaymentEvidence | null {
-    return stripeModuleAcceptsEconomicWork(this.health()) ? null : Object.freeze({
-      state: "TECHNICAL_FAILURE",
-      reconciliation: "FINAL",
-      failureCode: "MODULE_UNAVAILABLE",
-    });
-  }
-
   async authorize(input: ProviderAuthorizationRequest): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       return normalized(await this.gateway.createAndConfirm(this.command(input)), "AUTHORIZE");
     } catch (error) {
@@ -100,8 +80,6 @@ export class StripePaymentAdapter implements PaymentProviderAdapter {
   }
 
   async capture(input: ProviderCaptureRequest): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       return normalized(
         await this.gateway.capture(input.providerReference, input.idempotencyKey),
@@ -115,8 +93,6 @@ export class StripePaymentAdapter implements PaymentProviderAdapter {
   async reconcileAuthorization(
     input: ProviderAuthorizationRequest & Readonly<{ providerReference?: string }>,
   ): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       const intent = input.providerReference
         ? await this.gateway.retrieve(input.providerReference)
@@ -128,8 +104,6 @@ export class StripePaymentAdapter implements PaymentProviderAdapter {
   }
 
   async reconcileCapture(input: ProviderCaptureRequest): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       return normalized(await this.gateway.retrieve(input.providerReference), "CAPTURE");
     } catch (error) {

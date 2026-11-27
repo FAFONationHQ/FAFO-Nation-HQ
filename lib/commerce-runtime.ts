@@ -1,9 +1,13 @@
 import { PrismaCommerceAdapter, type ProviderEventDisposition } from "./commerce-prisma-adapter.ts";
 import type { PrismaClient } from "@prisma/client";
+import { defineControlPlaneAuthoritySubject } from "./foundation/control-plane-authorization.ts";
 import {
   PaymentOrchestrationService,
+  PaymentProviderAdmissionError,
   PaymentProviderRegistry,
+  type PaymentProviderAdmissionRequest,
 } from "./foundation/commerce/payment-runtime.ts";
+import { paypalProviderManifest, stripeProviderManifest } from "./foundation/fafo-composition.ts";
 import { tenantScope } from "./foundation/scope.ts";
 import {
   createStripeOperationalEvent,
@@ -13,6 +17,7 @@ import {
   stripeModuleManifest,
   StripePaymentAdapter,
   StripeSdkGateway,
+  stripeCapabilityIsAdmittedFromDurable,
   verifyStripeWebhook,
 } from "./integrations/stripe/index.ts";
 import {
@@ -20,14 +25,14 @@ import {
   loadOptionalPayPalCredentials,
   loadPayPalConfiguration,
   normalizePayPalWebhook,
+  paypalCapabilityIsAdmittedFromDurable,
+  paypalEconomicCapabilityIsAdmittedFromDurable,
   paypalCanonicalEvent,
   paypalModuleManifest,
   PayPalConfigurationError,
   PayPalPaymentAdapter,
   PayPalSdkGateway,
   type PayPalApplicationGateway,
-  type PayPalOrderCreationCommand,
-  type PayPalOrderPreparation,
   type PayPalWebhookHeaders,
   verifyPayPalWebhook,
 } from "./integrations/paypal/index.ts";
@@ -46,7 +51,6 @@ export type CommerceRuntime = Readonly<{
   paypal?: Readonly<{
     gateway: PayPalApplicationGateway;
   }>;
-  preparePayPalOrder(input: PayPalOrderCreationCommand): Promise<PayPalOrderPreparation>;
   ingestStripeWebhook(rawBody: string, signature: string | null): Promise<ProviderEventDisposition>;
   ingestPayPalWebhook(rawBody: string, headers: PayPalWebhookHeaders): Promise<ProviderEventDisposition>;
 }>;
@@ -73,17 +77,54 @@ export function createCommerceRuntime(
   const commerce = new PrismaCommerceAdapter(client);
   const health = new PrismaModuleHealthRepository(client);
   const ops = new PrismaOpsEventIngestion(client);
+  const stripeAdmission = (
+    tenantId: string,
+    capability: "commerce.payment-authorization" | "commerce.payment-capture" | "commerce.payment-reconciliation" | "provider-event-ingestion",
+  ) => stripeCapabilityIsAdmittedFromDurable(
+    health,
+    tenantId,
+    capability,
+    { registered: true, configured: true },
+  );
+  const paypalAdmission = (
+    tenantId: string,
+    capability: "commerce.payment-authorization" | "commerce.payment-capture" | "commerce.payment-reconciliation",
+  ) => paypalEconomicCapabilityIsAdmittedFromDurable(
+    health,
+    tenantId,
+    capability,
+    { registered: Boolean(paypalGateway), configured: Boolean(paypalGateway) },
+  );
   const providers = new PaymentProviderRegistry([
     {
       manifest: stripeModuleManifest,
       adapter: new StripePaymentAdapter(gateway),
+      admission: ({ tenantId, capability }) => stripeAdmission(tenantId, capability),
     },
     ...(paypalGateway ? [{
       manifest: paypalModuleManifest,
       adapter: new PayPalPaymentAdapter(paypalGateway),
+      admission: ({ tenantId, capability }: PaymentProviderAdmissionRequest) => paypalAdmission(tenantId, capability),
     }] : []),
   ]);
-  const payments = new PaymentOrchestrationService(providers, commerce, health, ops);
+  const payments = new PaymentOrchestrationService(
+    providers,
+    commerce,
+    health,
+    ops,
+    (target) => defineControlPlaneAuthoritySubject({
+      subjectId: "service:commerce-payment-orchestration-containment",
+      actorKind: "SERVICE",
+      grants: [{
+        action: "quarantine",
+        actorKind: "SERVICE",
+        scope: "TENANT",
+        tenantId: target.tenantId,
+        canonicalModuleId: target.canonicalModuleId,
+        capabilityId: target.capabilityId,
+      }],
+    }),
+  );
 
   const ingestStripeWebhook = async (
     rawBody: string,
@@ -91,6 +132,13 @@ export function createCommerceRuntime(
   ): Promise<ProviderEventDisposition> => {
     const verified = verifyStripeWebhook(gateway, rawBody, signature, configuration.webhookSecret);
     const normalized = normalizeStripeWebhook(verified);
+    if (!await stripeAdmission(normalized.tenantId, "provider-event-ingestion")) {
+      throw new PaymentProviderAdmissionError(
+        "stripe",
+        normalized.tenantId,
+        "provider-event-ingestion",
+      );
+    }
     const disposition = await commerce.applyProviderPaymentEvent({
       ...normalized,
       providerOccurredAt: new Date(normalized.providerOccurredAt),
@@ -104,15 +152,34 @@ export function createCommerceRuntime(
         && event.disposition === "FLAGGED_IMPOSSIBLE");
     if (requiresContainment) {
       const occurredAt = new Date().toISOString();
-      const current = await health.current(stripeModuleManifest.id, normalized.tenantId);
-      if (!["CONTAINED", "QUARANTINED", "DISABLED"].includes(current.state)) {
+      const current = await health.currentIfPresent(
+        stripeProviderManifest.id,
+        normalized.tenantId,
+        "provider-event-ingestion",
+      );
+      if (current && !["CONTAINED", "QUARANTINED", "DISABLED"].includes(current.state)) {
         await health.transition({
-          moduleId: stripeModuleManifest.id,
-          tenantId: normalized.tenantId,
-          state: "CONTAINED",
+          ...current,
+          moduleId: stripeProviderManifest.id,
+          canonicalModuleId: stripeProviderManifest.id,
+          capabilityId: "provider-event-ingestion",
+          state: "QUARANTINED",
           reasonCode: "IMPOSSIBLE_PROVIDER_TRANSITION",
           initiatedBy: "SYSTEM",
           changedAt: occurredAt,
+        }, {
+          authority: defineControlPlaneAuthoritySubject({
+            subjectId: "service:stripe-provider-event-containment",
+            actorKind: "SERVICE",
+            grants: [{
+              action: "quarantine",
+              actorKind: "SERVICE",
+              scope: "TENANT",
+              tenantId: normalized.tenantId,
+              canonicalModuleId: stripeProviderManifest.id,
+              capabilityId: "provider-event-ingestion",
+            }],
+          }),
         });
       }
       await ops.ingest(createStripeOperationalEvent({
@@ -133,9 +200,6 @@ export function createCommerceRuntime(
     return paypalGateway;
   };
 
-  const preparePayPalOrder = (input: PayPalOrderCreationCommand): Promise<PayPalOrderPreparation> =>
-    requirePayPalGateway().createOrder(input);
-
   const ingestPayPalWebhook = async (
     rawBody: string,
     headers: PayPalWebhookHeaders,
@@ -148,6 +212,18 @@ export function createCommerceRuntime(
       paypalConfiguration,
     );
     const normalized = normalizePayPalWebhook(verified);
+    if (!await paypalCapabilityIsAdmittedFromDurable(
+      health,
+      normalized.tenantId,
+      "provider-event-ingestion",
+      { registered: Boolean(paypalGateway), configured: Boolean(paypalGateway) },
+    )) {
+      throw new PaymentProviderAdmissionError(
+        "paypal",
+        normalized.tenantId,
+        "provider-event-ingestion",
+      );
+    }
     const disposition = await commerce.applyProviderPaymentEvent({
       ...normalized,
       providerOccurredAt: new Date(normalized.providerOccurredAt),
@@ -169,15 +245,34 @@ export function createCommerceRuntime(
       || duplicateImpossible && recoveredIncident?.state !== "RESTORED";
     if (requiresContainment) {
       const occurredAt = new Date().toISOString();
-      const current = await health.current(paypalModuleManifest.id, normalized.tenantId);
-      if (!["CONTAINED", "QUARANTINED", "DISABLED"].includes(current.state)) {
+      const current = await health.currentIfPresent(
+        paypalProviderManifest.id,
+        normalized.tenantId,
+        "provider-event-ingestion",
+      );
+      if (current && !["CONTAINED", "QUARANTINED", "DISABLED"].includes(current.state)) {
         await health.transition({
-          moduleId: paypalModuleManifest.id,
-          tenantId: normalized.tenantId,
-          state: "CONTAINED",
+          ...current,
+          moduleId: paypalProviderManifest.id,
+          canonicalModuleId: paypalProviderManifest.id,
+          capabilityId: "provider-event-ingestion",
+          state: "QUARANTINED",
           reasonCode: "IMPOSSIBLE_PROVIDER_TRANSITION",
           initiatedBy: "SYSTEM",
           changedAt: occurredAt,
+        }, {
+          authority: defineControlPlaneAuthoritySubject({
+            subjectId: "service:paypal-provider-event-containment",
+            actorKind: "SERVICE",
+            grants: [{
+              action: "quarantine",
+              actorKind: "SERVICE",
+              scope: "TENANT",
+              tenantId: normalized.tenantId,
+              canonicalModuleId: paypalProviderManifest.id,
+              capabilityId: "provider-event-ingestion",
+            }],
+          }),
         });
       }
       await ops.ingest(createPayPalOperationalEvent({
@@ -201,7 +296,6 @@ export function createCommerceRuntime(
     payments,
     stripe: Object.freeze({ gateway }),
     ...(paypalGateway ? { paypal: Object.freeze({ gateway: paypalGateway }) } : {}),
-    preparePayPalOrder,
     ingestStripeWebhook,
     ingestPayPalWebhook,
   });

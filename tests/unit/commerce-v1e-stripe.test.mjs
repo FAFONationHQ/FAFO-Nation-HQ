@@ -11,8 +11,8 @@ import {
   paymentId,
 } from "../../lib/foundation/commerce/core.ts";
 import { createCheckoutFunnelEvent } from "../../lib/foundation/commerce/observability.ts";
+import { stripeProviderManifest } from "../../lib/foundation/fafo-composition.ts";
 import { tenantScope } from "../../lib/foundation/scope.ts";
-import { transitionModuleHealth } from "../../lib/foundation/modules.ts";
 import {
   createStripeOperationalEvent,
   loadStripeTestConfiguration,
@@ -185,55 +185,6 @@ test("unknown capture reconciles by retrieval and never submits a second capture
   assert.equal(gateway.captureCalls, 1);
 });
 
-test("contained Stripe module refuses economic work while unrelated contracts remain usable", async () => {
-  const gateway = new FakeStripeGateway();
-  const adapter = new StripePaymentAdapter(gateway, () => ({
-    moduleId: "stripe-payments",
-    tenantId: "tenant-a",
-    state: "CONTAINED",
-    reasonCode: "OPERATOR_DISABLED",
-    initiatedBy: "OPERATOR",
-    changedAt: new Date().toISOString(),
-  }));
-  const result = await adapter.authorize(request("contained"));
-  assert.equal(result.failureCode, "MODULE_UNAVAILABLE");
-  assert.equal(gateway.createCalls, 0);
-  assert.equal(createMoney(100, "CAD").minorUnits, 100);
-});
-
-test("Stripe restoration requires explicit recovery validation", async () => {
-  const contained = {
-    moduleId: "stripe-payments",
-    tenantId: "tenant-a",
-    state: "CONTAINED",
-    reasonCode: "SYSTEMIC_FAILURE",
-    initiatedBy: "SYSTEM",
-    changedAt: new Date(0).toISOString(),
-  };
-  assert.throws(() => transitionModuleHealth(contained, {
-    ...contained,
-    state: "ACTIVE",
-    initiatedBy: "OPERATOR",
-    changedAt: new Date(1).toISOString(),
-  }));
-  const restored = transitionModuleHealth(contained, {
-    ...contained,
-    state: "ACTIVE",
-    initiatedBy: "OPERATOR",
-    changedAt: new Date(2).toISOString(),
-    recoveryValidation: {
-      outcome: "PASSED",
-      validatedAt: new Date(2).toISOString(),
-      validatorRef: "stripe-contract-suite",
-    },
-  });
-  const gateway = new FakeStripeGateway();
-  assert.equal(
-    (await new StripePaymentAdapter(gateway, () => restored).authorize(request("restored"))).state,
-    "AUTHORIZED",
-  );
-});
-
 test("deterministic provider errors remain technical failures, not abandonment or unknown", async () => {
   const gateway = new FakeStripeGateway();
   gateway.createAndConfirm = async () => {
@@ -318,6 +269,12 @@ test("invalid webhook signature and malformed signed payload are rejected", () =
 test("Stripe manifest, shared Ops events, and checkout outcomes stay contained and privacy safe", () => {
   assert.equal(stripeModuleManifest.id, "stripe-payments");
   assert.deepEqual(stripeModuleManifest.dependencies.required, ["payments"]);
+  assert.equal(stripeProviderManifest.id, "NRDC-MOD-0031");
+  assert.deepEqual(stripeProviderManifest.aliases, ["stripe-payments"]);
+  assert.deepEqual(stripeProviderManifest.implementation, {
+    type: "ADAPTER",
+    providerBinding: { kind: "PROVIDER_BOUND", provider: "stripe" },
+  });
   const decline = createStripeOperationalEvent({
     eventId: "stripe-decline",
     condition: "DECLINE",

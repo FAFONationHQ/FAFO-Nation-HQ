@@ -5,13 +5,18 @@ import { afterAll, beforeAll, test } from "vitest";
 import { PrismaCommerceAdapter } from "../../lib/commerce-prisma-adapter.ts";
 import { createCommerceRuntime } from "../../lib/commerce-runtime.ts";
 import { projectCustomerStatus } from "../../lib/foundation/commerce/core.ts";
+import { PaymentProviderAdmissionError } from "../../lib/foundation/commerce/payment-runtime.ts";
 import { PersistenceConflictError } from "../../lib/foundation/commerce/persistence.ts";
-import { createPlatformEvent } from "../../lib/foundation/events.ts";
+import { defineControlPlaneAuthoritySubject } from "../../lib/foundation/control-plane-authorization.ts";
+import {
+  createPlatformEvent,
+} from "../../lib/foundation/events.ts";
 import { tenantScope } from "../../lib/foundation/scope.ts";
 import { encodePayPalCorrelation } from "../../lib/integrations/paypal/index.ts";
 import {
   PrismaModuleHealthRepository,
   PrismaOpsEventIngestion,
+  PrismaPlatformEventRepository,
 } from "../../lib/platform-prisma-runtime.ts";
 
 const prisma = new PrismaClient();
@@ -23,6 +28,69 @@ const prefix = `v1d-postgres-${process.pid}`;
 const id = (name) => `${prefix}-${name}`;
 const tenantA = id("tenant-a");
 const tenantB = id("tenant-b");
+const healthEvidence = (overrides = {}) => ({
+  evidenceRef: id("health-evidence-1"),
+  observedAt: "2026-08-23T18:41:00.000Z",
+  freshUntil: "2099-08-23T18:41:00.000Z",
+  implementationRef: "foundation@1.0.0",
+  requiredDependenciesHealthy: true,
+  dependencyAssessmentRef: id("dependency-assessment-1"),
+  dependenciesAssessedAt: "2026-08-23T18:41:01.000Z",
+  decisionActorRef: id("operator-1"),
+  decisionServiceRef: "service://module-health",
+  ...overrides,
+});
+const exactHealthAuthority = ({
+  actions,
+  initiatedBy,
+  tenantId,
+  canonicalModuleId,
+  capabilityId,
+}) => {
+  const actorKind = initiatedBy === "OPERATOR" ? "HUMAN" : "SERVICE";
+  const scope = tenantId ? "TENANT" : "GLOBAL";
+  return {
+    authority: defineControlPlaneAuthoritySubject({
+      subjectId: `${actorKind.toLowerCase()}:commerce-v1d-health-fixture`,
+      actorKind,
+      grants: actions.map((action) => ({
+        action,
+        actorKind,
+        scope,
+        ...(tenantId ? { tenantId } : {}),
+        canonicalModuleId,
+        capabilityId,
+      })),
+    }),
+  };
+};
+const qualifyWebhookCapability = async (
+  runtime,
+  tenantId,
+  moduleId,
+  canonicalModuleId,
+  capabilityId,
+) => {
+  const current = await runtime.health.current(moduleId, tenantId, capabilityId);
+  await runtime.health.transition({
+    ...current,
+    state: "HEALTHY",
+    operationalState: "ENABLED",
+    reasonCode: "TEST_PROVIDER_QUALIFIED",
+    changedAt: "2026-09-12T11:30:00.000Z",
+    evidence: healthEvidence({
+      evidenceRef: id(`${capabilityId}-evidence`),
+      implementationRef: `test://${canonicalModuleId}/${capabilityId}`,
+      dependencyAssessmentRef: id(`${capabilityId}-dependencies`),
+    }),
+  }, exactHealthAuthority({
+    actions: ["enable", "reenter"],
+    initiatedBy: "SYSTEM",
+    tenantId,
+    canonicalModuleId,
+    capabilityId,
+  }));
+};
 const event = (
   name,
   transactionId,
@@ -109,8 +177,19 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await prisma.platformEvent.deleteMany({
+    where: { OR: [
+      { tenantId: { startsWith: prefix } },
+      { id: { contains: prefix } },
+    ] },
+  });
   await prisma.platformOpsEvent.deleteMany({ where: { tenantId: { startsWith: prefix } } });
-  await prisma.platformModuleHealth.deleteMany({ where: { tenantId: { startsWith: prefix } } });
+  await prisma.platformModuleHealth.deleteMany({
+    where: { OR: [
+      { tenantId: { startsWith: prefix } },
+      { capabilityId: { startsWith: prefix } },
+    ] },
+  });
   await prisma.platformModuleConfiguration.deleteMany({ where: { id: { startsWith: prefix } } });
   await prisma.commerceProviderEvent.deleteMany({ where: { tenantId: { startsWith: prefix } } });
   await prisma.commercePaymentAttempt.deleteMany({ where: { id: { startsWith: prefix } } });
@@ -700,33 +779,170 @@ test("distinct same-second provider events are transition-evaluated while replay
 test("durable module health enforces validated recovery and shared Ops ingestion", async () => {
   const health = new PrismaModuleHealthRepository(prisma);
   const ops = new PrismaOpsEventIngestion(prisma);
-  const moduleId = id("stripe-payments");
-  const initial = await health.current(moduleId, tenantA);
-  assert.equal(initial.state, "ACTIVE");
+  const moduleId = "NRDC-MOD-0003";
+  const capabilityId = id("control-plane.health");
+  const initial = await health.current(moduleId, tenantA, capabilityId);
+  assert.equal(initial.state, "UNCERTAIN");
+  assert.equal(initial.operationalState, "DISABLED");
+  assert.equal(initial.reasonCode, "NO_HEALTH_EVIDENCE");
+  assert.equal(initial.canonicalModuleId, moduleId);
+  assert.equal(initial.capabilityId, capabilityId);
   const contained = await health.transition({
     ...initial,
-    state: "CONTAINED",
+    state: "QUARANTINED",
+    operationalState: "ENABLED",
     reasonCode: "SYSTEMIC_FAILURE",
     changedAt: "2026-08-23T18:40:00.000Z",
-  });
-  assert.equal((await health.current(moduleId, tenantA)).state, "CONTAINED");
+  }, exactHealthAuthority({
+    actions: ["enable", "quarantine"],
+    initiatedBy: "SYSTEM",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  }));
+  assert.equal((await health.current(moduleId, tenantA, capabilityId)).state, "QUARANTINED");
   await assert.rejects(() => health.transition({
     ...contained,
-    state: "ACTIVE",
+    state: "HEALTHY",
     initiatedBy: "OPERATOR",
     changedAt: "2026-08-23T18:41:00.000Z",
-  }));
-  assert.equal((await health.transition({
+    evidence: healthEvidence(),
+  }, exactHealthAuthority({
+    actions: ["reenter"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  })));
+  const recovering = await health.transition({
     ...contained,
-    state: "ACTIVE",
+    state: "RECOVERING",
     initiatedBy: "OPERATOR",
     changedAt: "2026-08-23T18:42:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["recovery.initiate"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  }));
+  await assert.rejects(() => health.transition({
+    ...recovering,
+    state: "HEALTHY",
+    changedAt: "2026-08-23T18:42:30.000Z",
+    evidence: healthEvidence(),
+  }, exactHealthAuthority({
+    actions: ["reenter"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  })));
+  const requalifying = await health.transition({
+    ...recovering,
+    state: "REQUALIFYING",
+    changedAt: "2026-08-23T18:43:00.000Z",
     recoveryValidation: {
       outcome: "PASSED",
-      validatedAt: "2026-08-23T18:42:00.000Z",
+      validatedAt: "2026-08-23T18:43:00.000Z",
       validatorRef: id("recovery-check"),
     },
-  })).state, "ACTIVE");
+  }, exactHealthAuthority({
+    actions: ["requalify"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  }));
+  await assert.rejects(() => health.transition({
+    ...requalifying,
+    state: "HEALTHY",
+    changedAt: "2026-08-23T18:43:30.000Z",
+  }, exactHealthAuthority({
+    actions: ["reenter"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  })));
+  const qualified = await health.transition({
+    ...requalifying,
+    state: "HEALTHY",
+    changedAt: "2026-08-23T18:44:00.000Z",
+    evidence: healthEvidence(),
+  }, exactHealthAuthority({
+    actions: ["reenter"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  }));
+  assert.equal(qualified.state, "HEALTHY");
+
+  const secondCapability = await health.current(moduleId, tenantA, id("control-plane.containment"));
+  assert.notEqual(secondCapability.capabilityId, capabilityId);
+  assert.equal(secondCapability.state, "UNCERTAIN");
+  const otherTenant = await health.current(moduleId, tenantB, capabilityId);
+  assert.equal(otherTenant.tenantId, tenantB);
+  assert.equal(otherTenant.state, "UNCERTAIN");
+  const reloaded = await new PrismaModuleHealthRepository(prisma)
+    .current(moduleId, tenantA, capabilityId);
+  assert.equal(reloaded.state, "HEALTHY");
+  assert.deepEqual(reloaded.evidence, healthEvidence());
+  assert.equal(reloaded.version, requalifying.version + 1);
+  const stale = await new PrismaModuleHealthRepository(prisma)
+    .current(moduleId, tenantA, capabilityId, new Date("2100-01-01T00:00:00.000Z"));
+  assert.equal(stale.state, "STALE");
+  assert.equal((await prisma.platformModuleHealth.findUnique({
+    where: {
+      scopeKey_canonicalModuleId_capabilityId: {
+        scopeKey: `tenant:${tenantA}`,
+        canonicalModuleId: moduleId,
+        capabilityId,
+      },
+    },
+  })).state, "HEALTHY");
+  await assert.rejects(() => health.transition({
+    ...stale,
+    state: "HEALTHY",
+    changedAt: "2100-01-01T00:01:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["reenter"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  })));
+  const refreshed = await health.transition({
+    ...stale,
+    state: "HEALTHY",
+    changedAt: "2100-01-01T00:01:00.000Z",
+    evidence: healthEvidence({
+      evidenceRef: id("health-evidence-2"),
+      observedAt: "2100-01-01T00:00:30.000Z",
+      freshUntil: "2100-01-01T00:10:00.000Z",
+      dependencyAssessmentRef: id("dependency-assessment-2"),
+      dependenciesAssessedAt: "2100-01-01T00:00:31.000Z",
+    }),
+  }, exactHealthAuthority({
+    actions: ["reenter"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  }));
+  assert.equal(refreshed.state, "HEALTHY");
+  await assert.rejects(() => health.transition({
+    ...requalifying,
+    state: "FAILED",
+    changedAt: "2100-01-01T00:02:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["transition"],
+    initiatedBy: "OPERATOR",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  })), /Concurrent module health transition detected/);
 
   const general = createPlatformEvent({
     eventId: id("ops-general"),
@@ -787,6 +1003,211 @@ test("durable module health enforces validated recovery and shared Ops ingestion
   })).length >= 2, true);
 });
 
+test("module health decisions commit atomically to the generic replay-safe Platform Event ledger", async () => {
+  const health = new PrismaModuleHealthRepository(prisma);
+  const ledger = new PrismaPlatformEventRepository(prisma);
+  const moduleId = "NRDC-MOD-0003";
+  const capabilityId = id("event-health");
+  const initial = await health.current(moduleId, tenantA, capabilityId);
+  const opsBefore = await prisma.platformOpsEvent.count({ where: { tenantId: tenantA } });
+  const transitioned = await health.transition({
+    ...initial,
+    state: "QUARANTINED",
+    operationalState: "ENABLED",
+    reasonCode: "DEPENDENCY_UNAVAILABLE",
+    changedAt: "2026-09-08T01:00:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["enable", "quarantine"],
+    initiatedBy: "SYSTEM",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  }));
+  const eventId = `health:tenant:${tenantA}:${moduleId}:${capabilityId}:${transitioned.version}`;
+  const recovered = await new PrismaPlatformEventRepository(prisma).event(eventId);
+  assert.equal(recovered.eventType, "platform.module_health.decision");
+  assert.equal(recovered.eventVersion, 1);
+  assert.equal(recovered.sourceModule, moduleId);
+  assert.equal(recovered.classification, "AUDIT");
+  assert.equal(recovered.severity, "GENERAL");
+  assert.deepEqual(recovered.scope, tenantScope(tenantA));
+  assert.equal(recovered.healthDecision.canonicalModuleId, moduleId);
+  assert.equal(recovered.healthDecision.capabilityId, capabilityId);
+  assert.equal(recovered.healthDecision.previousEvaluatedHealth, "UNCERTAIN");
+  assert.equal(recovered.healthDecision.resultingEvaluatedHealth, "QUARANTINED");
+  assert.equal(recovered.healthDecision.resultingOperationalState, "ENABLED");
+  assert.equal(recovered.healthDecision.reason, "DEPENDENCY_UNAVAILABLE");
+  assert.equal(recovered.healthDecision.decisionTimestamp, "2026-09-08T01:00:00.000Z");
+  assert.equal(recovered.healthDecision.resultingCasVersion, transitioned.version);
+  assert.equal(recovered.healthDecision.decisionProvenance.kind, "SYSTEM");
+  assert.equal(recovered.correlationId, `health:tenant:${tenantA}:${moduleId}:${capabilityId}`);
+  assert.equal(recovered.causationId, undefined);
+  assert.equal(await prisma.platformOpsEvent.count({ where: { tenantId: tenantA } }), opsBefore);
+
+  const healthBeforeReplay = await health.current(moduleId, tenantA, capabilityId);
+  await ledger.publish(recovered);
+  await ledger.publish(recovered);
+  assert.equal(await prisma.platformEvent.count({ where: { id: eventId } }), 1);
+  assert.deepEqual(await health.current(moduleId, tenantA, capabilityId), healthBeforeReplay);
+  await assert.rejects(() => ledger.publish({
+    ...recovered,
+    scope: tenantScope(tenantB),
+  }), /Platform Event identity collision/);
+  await assert.rejects(() => ledger.publish({
+    ...recovered,
+    scope: { kind: "GLOBAL" },
+  }), /Platform Event identity collision/);
+  await assert.rejects(() => ledger.publish({
+    ...recovered,
+    healthDecision: { ...recovered.healthDecision, capabilityId: id("other-capability") },
+  }), /Platform Event identity collision/);
+
+  const eventCount = await prisma.platformEvent.count({ where: { tenantId: tenantA } });
+  await assert.rejects(() => health.transition({
+    ...initial,
+    state: "FAILED",
+    operationalState: "ENABLED",
+    changedAt: "2026-09-08T01:01:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["transition"],
+    initiatedBy: "SYSTEM",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId,
+  })), /Concurrent module health transition detected/);
+  assert.equal(await prisma.platformEvent.count({ where: { tenantId: tenantA } }), eventCount);
+
+  const rollbackCapability = id("event-rollback");
+  const rollbackInitial = await health.current(moduleId, tenantA, rollbackCapability);
+  const collisionId = `health:tenant:${tenantA}:${moduleId}:${rollbackCapability}:${rollbackInitial.version + 1}`;
+  const conflicting = createPlatformEvent({
+    eventId: collisionId,
+    eventType: "platform.module_health.decision",
+    eventVersion: 1,
+    occurredAt: "2026-09-08T02:00:00.000Z",
+    sourceModule: moduleId,
+    scope: tenantScope(tenantB),
+    resource: { type: "MODULE_HEALTH_CAPABILITY", id: `${moduleId}:${rollbackCapability}` },
+    correlationId: id("collision"),
+    severity: "GENERAL",
+    classification: "AUDIT",
+    metadata: { capabilityId: rollbackCapability },
+    provenance: { kind: "SYSTEM" },
+  });
+  await prisma.platformEvent.create({
+    data: {
+      id: conflicting.eventId,
+      scopeKey: `tenant:${tenantB}`,
+      tenantId: tenantB,
+      sourceModule: conflicting.sourceModule,
+      eventType: conflicting.eventType,
+      eventVersion: conflicting.eventVersion,
+      occurredAt: new Date(conflicting.occurredAt),
+      correlationId: conflicting.correlationId,
+      envelope: conflicting,
+      createdAt: new Date(),
+    },
+  });
+  await assert.rejects(() => health.transition({
+    ...rollbackInitial,
+    state: "QUARANTINED",
+    operationalState: "ENABLED",
+    reasonCode: "ROLLBACK_PROOF",
+    changedAt: "2026-09-08T02:00:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["enable", "quarantine"],
+    initiatedBy: "SYSTEM",
+    tenantId: tenantA,
+    canonicalModuleId: moduleId,
+    capabilityId: rollbackCapability,
+  })), /Platform Event identity collision/);
+  const rolledBack = await health.current(moduleId, tenantA, rollbackCapability);
+  assert.equal(rolledBack.version, rollbackInitial.version);
+  assert.equal(rolledBack.state, rollbackInitial.state);
+
+  const globalCapability = id("global-health");
+  const globalInitial = await health.current(moduleId, undefined, globalCapability);
+  const globalResult = await health.transition({
+    ...globalInitial,
+    state: "QUARANTINED",
+    operationalState: "ENABLED",
+    reasonCode: "GLOBAL_PROOF",
+    changedAt: "2026-09-08T03:00:00.000Z",
+  }, exactHealthAuthority({
+    actions: ["enable", "quarantine"],
+    initiatedBy: "SYSTEM",
+    canonicalModuleId: moduleId,
+    capabilityId: globalCapability,
+  }));
+  const globalEvent = await ledger.event(
+    `health:global:${moduleId}:${globalCapability}:${globalResult.version}`,
+  );
+  assert.deepEqual(globalEvent.scope, { kind: "GLOBAL" });
+  assert.equal((await prisma.platformEvent.findUnique({
+    where: { id: globalEvent.eventId },
+  })).tenantId, null);
+  assert.equal((await health.current(moduleId, tenantB, capabilityId)).state, "UNCERTAIN");
+});
+
+test("durable module health normalizes every legacy runtime state without inferring healthy", async () => {
+  const health = new PrismaModuleHealthRepository(prisma);
+  const cases = [
+    ["ACTIVE", "UNCERTAIN", "ENABLED", "LEGACY_ACTIVE_UNQUALIFIED"],
+    ["CONTAINED", "QUARANTINED", "ENABLED", undefined],
+    ["RECOVERY_VALIDATION", "REQUALIFYING", "ENABLED", undefined],
+    ["DEGRADED", "UNCERTAIN", "ENABLED", "NO_HEALTH_EVIDENCE"],
+    ["QUARANTINED", "QUARANTINED", "ENABLED", undefined],
+    ["DISABLED", "UNCERTAIN", "DISABLED", "LEGACY_DISABLED_WITHOUT_HEALTH_EVIDENCE"],
+  ];
+
+  for (const [legacyState, expectedState, expectedOperationalState, expectedReason] of cases) {
+    const capabilityId = id(`legacy-${legacyState.toLowerCase()}`);
+    await prisma.platformModuleHealth.create({
+      data: {
+        id: id(`legacy-row-${legacyState.toLowerCase()}`),
+        scopeKey: `tenant:${tenantA}`,
+        tenantId: tenantA,
+        moduleId: "NRDC-MOD-0003",
+        canonicalModuleId: "NRDC-MOD-0003",
+        capabilityId,
+        state: legacyState,
+        operationalState: "ENABLED",
+        reasonCode: null,
+        initiatedBy: "SYSTEM",
+        changedAt: new Date("2026-08-23T18:00:00.000Z"),
+        recoveryOutcome: legacyState === "RECOVERY_VALIDATION" ? "PASSED" : null,
+        recoveryValidatedAt: legacyState === "RECOVERY_VALIDATION"
+          ? new Date("2026-08-23T18:01:00.000Z")
+          : null,
+        recoveryValidatorRef: legacyState === "RECOVERY_VALIDATION" ? id("legacy-validator") : null,
+        version: 7,
+        createdAt: new Date("2026-08-23T17:00:00.000Z"),
+        updatedAt: new Date("2026-08-23T18:00:00.000Z"),
+      },
+    });
+    const snapshot = await health.current("NRDC-MOD-0003", tenantA, capabilityId);
+    assert.equal(snapshot.state, expectedState);
+    assert.equal(snapshot.operationalState, expectedOperationalState);
+    assert.notEqual(snapshot.state, "HEALTHY");
+    assert.equal(snapshot.reasonCode, expectedReason);
+    assert.equal(snapshot.version, 7);
+    if (legacyState === "RECOVERY_VALIDATION") {
+      assert.equal(snapshot.recoveryValidation.validatorRef, id("legacy-validator"));
+    }
+    if (legacyState === "DEGRADED") {
+      assert.equal((await prisma.platformModuleHealth.findUnique({
+        where: {
+          scopeKey_canonicalModuleId_capabilityId: {
+            scopeKey: `tenant:${tenantA}`,
+            canonicalModuleId: "NRDC-MOD-0003",
+            capabilityId,
+          },
+        },
+      })).state, "DEGRADED");
+    }
+  }
+});
+
 test("application webhook runtime contains Stripe and opens Code Red on impossible evidence", async () => {
   const { payment, attempt } = await createStripeAttempt("runtime-impossible-transition");
   assert.equal(await db.applyProviderPaymentEvent(stripeEvent({
@@ -812,6 +1233,13 @@ test("application webhook runtime contains Stripe and opens Code Red on impossib
     STRIPE_SECRET_KEY: "sk_test_runtime_impossible_transition",
     STRIPE_WEBHOOK_SECRET: webhookSecret,
   }, prisma);
+  await qualifyWebhookCapability(
+    runtime,
+    tenantA,
+    "stripe-payments",
+    "NRDC-MOD-0031",
+    "provider-event-ingestion",
+  );
   const providerEventId = id("runtime-impossible-provider-event");
   const payload = JSON.stringify({
     id: providerEventId,
@@ -842,8 +1270,15 @@ test("application webhook runtime contains Stripe and opens Code Red on impossib
     secret: webhookSecret,
   });
   assert.equal(await runtime.ingestStripeWebhook(payload, signature), "FLAGGED_IMPOSSIBLE");
-  assert.equal(await runtime.ingestStripeWebhook(payload, signature), "DUPLICATE");
-  assert.equal((await runtime.health.current("stripe-payments", tenantA)).state, "CONTAINED");
+  await assert.rejects(
+    runtime.ingestStripeWebhook(payload, signature),
+    PaymentProviderAdmissionError,
+  );
+  assert.equal((await runtime.health.currentIfPresent(
+    "NRDC-MOD-0031",
+    tenantA,
+    "provider-event-ingestion",
+  )).state, "QUARANTINED");
   const codeRed = await prisma.platformOpsEvent.findUnique({
     where: { sourceEventId: `stripe:${providerEventId}:impossible-transition` },
   });
@@ -1033,10 +1468,47 @@ test("application webhook runtime contains only PayPal and opens Code Red on imp
     authAlgorithm: "SHA256withRSA",
     transmissionSignature: "sandbox-signature",
   };
+  await assert.rejects(
+    runtime.ingestPayPalWebhook(payload, headers),
+    PaymentProviderAdmissionError,
+  );
+  assert.equal(await prisma.commerceProviderEvent.count({ where: { providerEventId } }), 0);
+  assert.equal(await prisma.commerceEvent.count({ where: { id: `paypal:${providerEventId}` } }), 0);
+  assert.equal(await runtime.health.currentIfPresent(
+    "NRDC-MOD-0032",
+    runtimeTenant,
+    "provider-event-ingestion",
+  ), null);
+  await qualifyWebhookCapability(
+    runtime,
+    runtimeTenant,
+    "NRDC-MOD-0032",
+    "NRDC-MOD-0032",
+    "provider-event-ingestion",
+  );
   assert.equal(await runtime.ingestPayPalWebhook(payload, headers), "FLAGGED_IMPOSSIBLE");
-  assert.equal(await runtime.ingestPayPalWebhook(payload, headers), "DUPLICATE");
-  assert.equal((await runtime.health.current("paypal-payments", runtimeTenant)).state, "CONTAINED");
-  assert.equal((await runtime.health.current("stripe-payments", runtimeTenant)).state, "ACTIVE");
+  await assert.rejects(
+    runtime.ingestPayPalWebhook(payload, headers),
+    PaymentProviderAdmissionError,
+  );
+  assert.equal((await runtime.health.currentIfPresent(
+    "NRDC-MOD-0032",
+    runtimeTenant,
+    "provider-event-ingestion",
+  )).state, "QUARANTINED");
+  assert.equal(await runtime.health.currentIfPresent(
+    "NRDC-MOD-0032",
+    runtimeTenant,
+    "commerce.payment-authorization",
+  ), null);
+  assert.equal(await runtime.health.currentIfPresent(
+    "NRDC-MOD-0031",
+    runtimeTenant,
+    "provider-event-ingestion",
+  ), null);
+  assert.equal(await prisma.commerceEvent.count({
+    where: { id: `paypal:${providerEventId}` },
+  }), 0);
   const sourceEventId = `paypal:${providerEventId}:impossible-transition`;
   const codeRed = await prisma.platformOpsEvent.findUnique({ where: { sourceEventId } });
   assert.equal(codeRed.severity, "CODE_RED");
@@ -1044,53 +1516,6 @@ test("application webhook runtime contains only PayPal and opens Code Red on imp
   assert.equal(await prisma.platformOpsEvent.count({ where: { sourceEventId } }), 1);
   assert.equal((await db.getPayment(runtimeTenant, payment.id)).state, "CAPTURED");
 
-  const incidentScope = tenantScope(runtimeTenant);
-  assert.equal((await runtime.ops.transitionCase({
-    sourceEventId,
-    sourceModule: "paypal-payments",
-    scope: incidentScope,
-    state: "RESOLVED",
-    changedAt: "2026-08-24T02:00:03.000Z",
-  })).state, "RESOLVED");
-  const contained = await runtime.health.current("paypal-payments", runtimeTenant);
-  const validating = await runtime.health.transition({
-    ...contained,
-    state: "RECOVERY_VALIDATION",
-    initiatedBy: "OPERATOR",
-    changedAt: "2026-08-24T02:00:04.000Z",
-  });
-  assert.equal((await runtime.ops.transitionCase({
-    sourceEventId,
-    sourceModule: "paypal-payments",
-    scope: incidentScope,
-    state: "VALIDATED",
-    changedAt: "2026-08-24T02:00:05.000Z",
-  })).state, "VALIDATED");
-  assert.equal((await runtime.health.transition({
-    ...validating,
-    state: "ACTIVE",
-    initiatedBy: "OPERATOR",
-    changedAt: "2026-08-24T02:00:06.000Z",
-    recoveryValidation: {
-      outcome: "PASSED",
-      validatedAt: "2026-08-24T02:00:06.000Z",
-      validatorRef: id("paypal-recovery-validation"),
-    },
-  })).state, "ACTIVE");
-  assert.equal((await runtime.ops.transitionCase({
-    sourceEventId,
-    sourceModule: "paypal-payments",
-    scope: incidentScope,
-    state: "RESTORED",
-    changedAt: "2026-08-24T02:00:07.000Z",
-  })).state, "RESTORED");
-  assert.equal(await runtime.ingestPayPalWebhook(payload, headers), "DUPLICATE");
-  assert.equal((await runtime.health.current("paypal-payments", runtimeTenant)).state, "ACTIVE");
-  assert.equal((await runtime.ops.currentCase({
-    sourceEventId,
-    sourceModule: "paypal-payments",
-    scope: incidentScope,
-  })).state, "RESTORED");
   assert.equal(await prisma.platformOpsEvent.count({ where: { sourceEventId } }), 1);
   assert.equal((await db.getPayment(runtimeTenant, payment.id)).state, "CAPTURED");
 });

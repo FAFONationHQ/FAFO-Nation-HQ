@@ -3,7 +3,7 @@ import type { PersistedEvent } from "../../foundation/commerce/persistence.ts";
 import type { PaymentAttemptState, PaymentState } from "../../foundation/commerce/core.ts";
 import type { PayPalConfiguration } from "./configuration.ts";
 import { decodePayPalCorrelation, type PayPalGateway } from "./gateway.ts";
-import { PAYPAL_MODULE_ID } from "./module.ts";
+import { PAYPAL_CANONICAL_MODULE_ID } from "./module.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -172,7 +172,7 @@ export function paypalCanonicalEvent(input: NormalizedPayPalEvent): PersistedEve
     eventType: "commerce.payment.provider_evidence",
     eventVersion: 1,
     occurredAt: input.providerOccurredAt,
-    sourceModule: PAYPAL_MODULE_ID,
+    sourceModule: PAYPAL_CANONICAL_MODULE_ID,
     scope: { kind: "TENANT" as const, tenantId: input.tenantId },
     resource: { type: "PAYMENT_ATTEMPT", id: input.attemptId },
     correlationId: input.paymentId,

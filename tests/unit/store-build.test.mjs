@@ -2,6 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { buildHasUploadConsent, galleryAssetCanBeApplied, galleryAssetCanInspire } from "../../lib/store/build.ts";
 import { getProduct, productCapability } from "../../lib/catalog/index.ts";
+import { createEditorBuild } from "../../lib/domain/editor.ts";
+
+const guestBuild = (consentAcknowledged) => ({
+  canonicalBuild: createEditorBuild({
+    buildId: "guest-build",
+    tenantId: "tenant-1",
+    owner: { kind: "GUEST", guestId: "guest-1" },
+    createdAt: "2026-09-07T01:00:00.000Z",
+    state: {
+      product: {
+        catalogProductId: "product-a",
+        productionConfigurationId: "custom-build",
+        productionMethodId: "unassigned",
+      },
+      elements: [],
+    },
+  }),
+  upload: { status: "PENDING_INFRASTRUCTURE", consentAcknowledged },
+});
 
 test("gallery asset rights keep reusable selection distinct from inspiration", () => {
   const reusable = { id: "asset-1", title: "FAFO mark", rights: "REUSABLE_FAFO_ASSET", compatibleProductSlugs: ["product-a"], tags: [] };
@@ -13,8 +32,8 @@ test("gallery asset rights keep reusable selection distinct from inspiration", (
 });
 
 test("custom upload contracts require the customer's rights acknowledgement", () => {
-  assert.equal(buildHasUploadConsent({ buildId: "guest-1", productSlug: "product-a", tier: "CUSTOM_BUILD", upload: { status: "PENDING_INFRASTRUCTURE", consentAcknowledged: true } }), true);
-  assert.equal(buildHasUploadConsent({ buildId: "guest-2", productSlug: "product-a", tier: "CUSTOM_BUILD", upload: { status: "PENDING_INFRASTRUCTURE", consentAcknowledged: false } }), false);
+  assert.equal(buildHasUploadConsent(guestBuild(true)), true);
+  assert.equal(buildHasUploadConsent(guestBuild(false)), false);
 });
 
 test("only explicitly configured products expose Custom Build", () => {

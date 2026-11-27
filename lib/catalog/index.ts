@@ -8,7 +8,17 @@ export type ExternalPurchaseDestination = { label: "Purchase on Printify"; url: 
 export type ProductServiceTier = "DEFAULT" | "PERSONALIZATION" | "CUSTOM_BUILD";
 export type ProductCapabilityStatus = "AVAILABLE" | "REVIEW_REQUIRED" | "NOT_SUPPORTED";
 export type ProductCapability = Readonly<{ tier: ProductServiceTier; available: boolean; status: ProductCapabilityStatus; notice?: string }>;
-export type CatalogProduct = { slug: string; title: string; description?: string; price: Money; collection: CatalogCollectionSlug; classification: CatalogClassification; publicationState: PublicationState; image: CatalogImage; purchase: ExternalPurchaseDestination; capabilities: readonly ProductCapability[] };
+export type SearchDiscoveryPackage = Readonly<{
+  customerFacingTitle: string;
+  pageTitle: string;
+  metaDescription: string;
+  customerFacingDescription: string;
+  primarySearchIntent: string;
+  supportingSearchPhrases: readonly string[];
+  urlSlug: string;
+  imageAltText: string;
+}>;
+export type CatalogProduct = { slug: string; title: string; description?: string; searchDiscovery?: SearchDiscoveryPackage; price: Money; collection: CatalogCollectionSlug; classification: CatalogClassification; publicationState: PublicationState; image: CatalogImage; purchase: ExternalPurchaseDestination; capabilities: readonly ProductCapability[] };
 export type CatalogCollection = { slug: CatalogCollectionSlug; name: string; description: string; publicationState: PublicationState };
 export type CatalogInventoryRecord = Readonly<{ printifyProductId: string; title: string; url: string; publicationState: PublicationState; classification: CatalogClassification }>;
 

@@ -4,14 +4,12 @@ import type {
   ProviderCaptureRequest,
   ProviderPaymentEvidence,
 } from "../../foundation/commerce/core.ts";
-import type { ModuleHealthSnapshot } from "../../foundation/modules.ts";
 import {
   PayPalGatewayError,
   type PayPalAuthorizationCommand,
   type PayPalGateway,
   type PayPalPaymentEvidence,
 } from "./gateway.ts";
-import { PAYPAL_MODULE_ID, paypalModuleAcceptsEconomicWork } from "./module.ts";
 
 const normalized = (
   evidence: PayPalPaymentEvidence,
@@ -82,15 +80,7 @@ const failureEvidence = (error: unknown): ProviderPaymentEvidence => {
 export class PayPalPaymentAdapter implements PaymentProviderAdapter {
   readonly provider = "paypal";
 
-  constructor(
-    private readonly gateway: PayPalGateway,
-    private readonly health: () => ModuleHealthSnapshot = () => ({
-      moduleId: PAYPAL_MODULE_ID,
-      state: "ACTIVE",
-      initiatedBy: "SYSTEM",
-      changedAt: new Date(0).toISOString(),
-    }),
-  ) {}
+  constructor(private readonly gateway: PayPalGateway) {}
 
   private command(input: ProviderAuthorizationRequest): PayPalAuthorizationCommand {
     return Object.freeze({
@@ -108,17 +98,7 @@ export class PayPalPaymentAdapter implements PaymentProviderAdapter {
     });
   }
 
-  private available(): ProviderPaymentEvidence | null {
-    return paypalModuleAcceptsEconomicWork(this.health()) ? null : Object.freeze({
-      state: "TECHNICAL_FAILURE",
-      reconciliation: "FINAL",
-      failureCode: "MODULE_UNAVAILABLE",
-    });
-  }
-
   async authorize(input: ProviderAuthorizationRequest): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       return normalized(await this.gateway.authorize(this.command(input)), "AUTHORIZE");
     } catch (error) {
@@ -127,8 +107,6 @@ export class PayPalPaymentAdapter implements PaymentProviderAdapter {
   }
 
   async capture(input: ProviderCaptureRequest): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       return normalized(
         await this.gateway.capture(input.providerReference, input.idempotencyKey),
@@ -143,8 +121,6 @@ export class PayPalPaymentAdapter implements PaymentProviderAdapter {
   async reconcileAuthorization(
     input: ProviderAuthorizationRequest & Readonly<{ providerReference?: string }>,
   ): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       const providerEvidence = input.providerReference
         ? await this.gateway.retrieveAuthorization(input.providerReference)
@@ -156,8 +132,6 @@ export class PayPalPaymentAdapter implements PaymentProviderAdapter {
   }
 
   async reconcileCapture(input: ProviderCaptureRequest): Promise<ProviderPaymentEvidence> {
-    const unavailable = this.available();
-    if (unavailable) return unavailable;
     try {
       return normalized(
         await this.gateway.retrieveAuthorization(input.providerReference),

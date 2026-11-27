@@ -1,9 +1,7 @@
-import {
-  defineModuleManifest,
-  type ModuleHealthSnapshot,
-} from "../../foundation/modules.ts";
+import { defineModuleManifest } from "../../foundation/modules.ts";
 
 export const PAYPAL_MODULE_ID = "paypal-payments" as const;
+export const PAYPAL_CANONICAL_MODULE_ID = "NRDC-MOD-0032" as const;
 
 export const paypalModuleManifest = defineModuleManifest({
   schemaVersion: 1,
@@ -43,7 +41,3 @@ export const paypalModuleManifest = defineModuleManifest({
     "provider-postback-verification",
   ],
 });
-
-export function paypalModuleAcceptsEconomicWork(health: ModuleHealthSnapshot): boolean {
-  return health.moduleId === PAYPAL_MODULE_ID && health.state === "ACTIVE";
-}

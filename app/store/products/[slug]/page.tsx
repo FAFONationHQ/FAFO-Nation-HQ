@@ -1,11 +1,25 @@
 import Image from "next/image";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Header from "../../../Header";
 import { fafoStorefrontCatalog } from "../../../../lib/catalog/fafo-storefront-catalog";
 import { formatMoney } from "../../../../lib/foundation/money";
 
-export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
+type ProductPageProps = { params: Promise<{ slug: string }> };
+
+export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const product = fafoStorefrontCatalog.getPublishedProduct(slug);
+  if (!product?.searchDiscovery) return {};
+
+  return {
+    title: product.searchDiscovery.pageTitle,
+    description: product.searchDiscovery.metaDescription,
+  };
+}
+
+export default async function ProductPage({ params }: ProductPageProps) {
   const { slug } = await params;
   const product = fafoStorefrontCatalog.getPublishedProduct(slug);
   if (!product) notFound();

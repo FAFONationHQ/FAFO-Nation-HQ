@@ -15,17 +15,20 @@
     "test:commerce:paypal": "vitest run tests/unit/commerce-v1f-paypal.test.mjs",
     "test:commerce:providers": "vitest run tests/unit/commerce-v1e-stripe.test.mjs tests/unit/commerce-v1f-paypal.test.mjs",
     "test:commerce:postgres": "vitest run --config vitest.postgres.config.ts",
+    "test:editor:postgres": "vitest run --config vitest.editor-postgres.config.ts",
     "test:e2e": "playwright test",
     "test:a11y": "playwright test tests/e2e/accessibility.spec.ts",
     "typecheck": "tsc --noEmit",
     "verify": "npm run prisma:generate && npm run lint && npm run check:routes && npm run test:unit && npm run build && npm run typecheck"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1127.0",
     "@prisma/client": "6.19.3",
     "maplibre-gl": "^5.6.1",
     "next": "16.3.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "sharp": "0.35.3",
     "stripe": "22.5.0"
   },
   "devDependencies": {

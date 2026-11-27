@@ -102,6 +102,84 @@ export function isEligibleForMemberAccount(
   return age >= APPLICATION_CONFIG.minimumMemberAge;
 }
 
+export const MEMBER_STATUSES = ["ACTIVE", "SUSPENDED"] as const;
+export type MemberStatus = (typeof MEMBER_STATUSES)[number];
+
+export type CanonicalMemberRecord = Readonly<{
+  id: string;
+  status: MemberStatus;
+  provisioningReference: string;
+  suspensionEffectiveAt?: string;
+  suspensionReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}>;
+
+export type ProvisionMemberInput = Readonly<{
+  memberId: string;
+  actorKind: "HUMAN";
+  email: string;
+  status: MemberStatus;
+  provisioningReference: string;
+  suspensionEffectiveAt?: string;
+  suspensionReason?: string;
+}>;
+
+export type ChangeMemberStatusInput = Readonly<{
+  memberId: string;
+  status: MemberStatus;
+  suspensionEffectiveAt?: string;
+  suspensionReason?: string;
+}>;
+
+export type MemberAuthorityDecision =
+  | Readonly<{ satisfied: true; memberId: string }>
+  | Readonly<{ satisfied: false; reason: "NOT_ESTABLISHED" | "SUSPENDED" | "INVALID_MEMBER" }>;
+
+export interface MemberRepository {
+  provision(input: ProvisionMemberInput): Promise<CanonicalMemberRecord>;
+  read(memberId: string): Promise<CanonicalMemberRecord | null>;
+  changeStatus(input: ChangeMemberStatusInput): Promise<CanonicalMemberRecord | null>;
+}
+
+export function canonicalMemberId(value: string): string {
+  if (typeof value !== "string" || !value || value !== value.trim()) {
+    throw new Error("Canonical memberId must be an exact nonblank string.");
+  }
+  return value;
+}
+
+export function memberAuthority(value: unknown): MemberAuthorityDecision {
+  if (value === null || value === undefined) return { satisfied: false, reason: "NOT_ESTABLISHED" };
+  if (typeof value !== "object") return { satisfied: false, reason: "INVALID_MEMBER" };
+  const candidate = value as { id?: unknown; status?: unknown };
+  if (typeof candidate.id !== "string") return { satisfied: false, reason: "INVALID_MEMBER" };
+  try { canonicalMemberId(candidate.id); } catch { return { satisfied: false, reason: "INVALID_MEMBER" }; }
+  if (candidate.status === "ACTIVE") return { satisfied: true, memberId: candidate.id };
+  if (candidate.status === "SUSPENDED") return { satisfied: false, reason: "SUSPENDED" };
+  return { satisfied: false, reason: "INVALID_MEMBER" };
+}
+
+export function validateMemberProvisioning(input: ProvisionMemberInput): ProvisionMemberInput {
+  const memberId = canonicalMemberId(input.memberId);
+  if (input.actorKind !== "HUMAN") throw new Error("Canonical Member persistence accepts HUMAN actors only.");
+  const email = input.email.trim();
+  if (!email) throw new Error("Member provisioning requires the existing email compatibility field.");
+  const provisioningReference = input.provisioningReference.trim();
+  if (!provisioningReference) throw new Error("Member provisioning requires a provenance reference.");
+  if (!(MEMBER_STATUSES as readonly string[]).includes(input.status)) throw new Error("Unsupported Member status.");
+  if (input.status === "ACTIVE") {
+    if (input.suspensionEffectiveAt || input.suspensionReason) throw new Error("An active Member cannot carry suspension provenance.");
+    return { memberId, actorKind: "HUMAN", email, status: "ACTIVE", provisioningReference };
+  }
+  const suspensionReason = input.suspensionReason?.trim();
+  if (!input.suspensionEffectiveAt || !suspensionReason || Number.isNaN(Date.parse(input.suspensionEffectiveAt))) {
+    throw new Error("A suspended Member requires effective time and reason.");
+  }
+  return { memberId, actorKind: "HUMAN", email, status: "SUSPENDED", provisioningReference,
+    suspensionEffectiveAt: input.suspensionEffectiveAt, suspensionReason };
+}
+
 export type AuthenticationIdentity = {
   provider: string;
   providerSubject: string;

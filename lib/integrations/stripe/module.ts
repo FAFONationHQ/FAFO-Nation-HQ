@@ -1,9 +1,7 @@
-import {
-  defineModuleManifest,
-  type ModuleHealthSnapshot,
-} from "../../foundation/modules.ts";
+import { defineModuleManifest } from "../../foundation/modules.ts";
 
 export const STRIPE_MODULE_ID = "stripe-payments" as const;
+export const STRIPE_CANONICAL_MODULE_ID = "NRDC-MOD-0031" as const;
 
 export const stripeModuleManifest = defineModuleManifest({
   schemaVersion: 1,
@@ -21,7 +19,7 @@ export const stripeModuleManifest = defineModuleManifest({
     "commerce.payment-authorization",
     "commerce.payment-capture",
     "commerce.payment-reconciliation",
-    "commerce.provider-event-ingestion",
+    "provider-event-ingestion",
   ],
   dependencies: { required: ["payments"], optional: ["commerce-checkout", "commerce-orders"] },
   compatibility: { platform: ">=1.0.0", modules: { payments: ">=1.0.0" } },
@@ -33,7 +31,3 @@ export const stripeModuleManifest = defineModuleManifest({
   deployment: { migrationIds: ["20260823120000_commerce_v1e_stripe_foundation"] },
   securityCharacteristics: ["test-mode-only", "signed-webhooks", "server-side-secrets"],
 });
-
-export function stripeModuleAcceptsEconomicWork(health: ModuleHealthSnapshot): boolean {
-  return health.moduleId === STRIPE_MODULE_ID && health.state === "ACTIVE";
-}

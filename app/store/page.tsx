@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Header from "../Header";
-import { InteractiveLink } from "../components/InteractiveLink";
 import { fafoStorefrontCatalog } from "../../lib/catalog/fafo-storefront-catalog";
 import { ProductCard } from "./_components/ProductCard";
+import { StorefrontHQNavigation } from "./_components/StorefrontHQNavigation";
 
 export const metadata: Metadata = {
   title: "FAFO Nation Remastered Catalog",
@@ -18,29 +18,15 @@ export default function StorePage() {
     <main className="min-h-screen bg-black text-white">
       <Header />
 
-      <section className="relative overflow-hidden border-b border-white/10 px-5 py-20 sm:px-10 sm:py-24 lg:px-16 lg:py-32">
-        <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-0 h-[560px] w-[920px] max-w-full -translate-x-1/2 bg-[radial-gradient(circle,rgba(212,175,55,0.14)_0%,rgba(127,29,29,0.09)_38%,rgba(0,0,0,0)_70%)]" />
-        <div className="relative z-10 mx-auto w-full max-w-7xl">
-          <p className="text-xs font-black uppercase tracking-[0.32em] text-red-600">Mission Gear</p>
-          <h1 className="mt-5 text-5xl font-black uppercase leading-[0.9] tracking-[-0.05em] sm:text-7xl lg:text-9xl">
-            Remastered <span className="block text-[#D4AF37]">Catalog</span>
-          </h1>
-          <div className="mt-8 h-px w-24 bg-red-600" />
-          <p className="mt-8 max-w-3xl text-base font-medium leading-8 text-white/65 sm:text-lg sm:leading-9">
-            Only currently published releases are shown. Select a product to review its approved price and the actions available for that exact item.
-          </p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            {collections.map((collection) => (
-              <InteractiveLink key={collection.slug} href={`#${collection.slug}`} variant="fafo" tone="secondary">
-                {collection.name}
-              </InteractiveLink>
-            ))}
-          </div>
-        </div>
-      </section>
+      <StorefrontHQNavigation />
 
-      <section className="px-5 py-16 sm:px-10 sm:py-20 lg:px-16">
+      <section aria-labelledby="published-catalog-heading" className="px-5 py-16 sm:px-10 sm:py-20 lg:px-16">
         <div className="mx-auto w-full max-w-7xl space-y-16">
+          <div>
+            <p className="text-xs font-black uppercase tracking-[0.28em] text-red-600">Published gear</p>
+            <h2 id="published-catalog-heading" className="mt-3 text-3xl font-black uppercase text-[#D4AF37] sm:text-4xl">Current catalog</h2>
+            <p className="mt-4 max-w-3xl text-sm leading-7 text-white/60">Only currently published releases are shown. Select a collection or product to review its approved price and the actions available for that exact item.</p>
+          </div>
           {collections.map((collection) => {
             const collectionProducts = products.filter((product) => product.collectionSlug === collection.slug);
 

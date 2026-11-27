@@ -6,6 +6,7 @@ import { createCommerceRuntime } from "../../lib/commerce-runtime.ts";
 import { createMoney } from "../../lib/foundation/commerce/core.ts";
 import {
   PaymentOrchestrationService,
+  PaymentProviderAdmissionError,
   PaymentProviderRegistry,
 } from "../../lib/foundation/commerce/payment-runtime.ts";
 import { defineModuleManifest, ModuleCompositionError } from "../../lib/foundation/modules.ts";
@@ -79,6 +80,33 @@ class FakeHealth {
       state: this.state,
       initiatedBy: "SYSTEM",
       changedAt: "2026-08-24T00:00:00.000Z",
+    };
+  }
+
+  async currentIfPresent(moduleId, tenantId, capabilityId) {
+    if (moduleId !== "NRDC-MOD-0030") return null;
+    const observedAt = new Date(Date.now() - 60_000).toISOString();
+    const freshUntil = new Date(Date.now() + 60_000).toISOString();
+    return {
+      moduleId,
+      canonicalModuleId: moduleId,
+      capabilityId,
+      tenantId,
+      state: "HEALTHY",
+      operationalState: "ENABLED",
+      initiatedBy: "SYSTEM",
+      changedAt: observedAt,
+      version: 1,
+      evidence: {
+        evidenceRef: `health://${tenantId}/${capabilityId}`,
+        observedAt,
+        freshUntil,
+        implementationRef: "test://mod-0030",
+        requiredDependenciesHealthy: true,
+        dependencyAssessmentRef: "test://dependencies",
+        dependenciesAssessedAt: observedAt,
+        decisionServiceRef: "service:test",
+      },
     };
   }
 
@@ -174,6 +202,7 @@ test("real orchestration emits authentication lifecycle without classifying inte
   const registry = new PaymentProviderRegistry([{
     manifest: stripeModuleManifest,
     adapter,
+    admission: async () => true,
   }]);
   const service = new PaymentOrchestrationService(registry, persistence, health, ops);
   const input = authorizationInput();
@@ -211,7 +240,7 @@ test("authorization reconciliation reuses one attempt with different provider re
     async reconcileCapture() { throw new Error("not used"); },
   };
   const service = new PaymentOrchestrationService(
-    new PaymentProviderRegistry([{ manifest: paypalModuleManifest, adapter }]),
+    new PaymentProviderRegistry([{ manifest: paypalModuleManifest, adapter, admission: async () => true }]),
     persistence,
     health,
     ops,
@@ -242,20 +271,22 @@ test("contained provider refuses economic work while preserving the logical Comm
     async reconcileCapture() { economicCalls += 1; throw new Error("must not run"); },
   };
   const service = new PaymentOrchestrationService(
-    new PaymentProviderRegistry([{ manifest: stripeModuleManifest, adapter }]),
+    new PaymentProviderRegistry([{
+      manifest: stripeModuleManifest,
+      adapter,
+      admission: async () => false,
+    }]),
     persistence,
     health,
     ops,
   );
-  const evidence = await service.authorize(authorizationInput());
-  assert.equal(evidence.failureCode, "MODULE_UNAVAILABLE");
-  assert.equal(economicCalls, 0);
-  assert.equal(persistence.payments.size, 1);
-  assert.equal(persistence.attempts.get("attempt-a").state, "TECHNICAL_FAILURE");
-  assert.equal(ops.events[0].severity, "RED_FLAG");
-  const failureTelemetry = [...persistence.events.values()].find(
-    ({ eventType }) => eventType === "commerce.checkout.attempt_failed",
+  await assert.rejects(
+    service.authorize(authorizationInput()),
+    PaymentProviderAdmissionError,
   );
-  assert.equal(failureTelemetry.metadata.outcome, "TECHNICAL_FAILURE");
-  assert.notEqual(failureTelemetry.metadata.outcome, "ABANDONED");
+  assert.equal(economicCalls, 0);
+  assert.equal(persistence.payments.size, 0);
+  assert.equal(persistence.attempts.size, 0);
+  assert.equal(persistence.events.size, 0);
+  assert.equal(ops.events.length, 0);
 });
