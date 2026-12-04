@@ -143,6 +143,26 @@ test("missing lineage, qualification, surface, and provenance remain unresolved"
   expectReason(input, "SURFACE_UNRESOLVED", "REVIEW_REQUIRED");
 });
 
+test("malformed historical lineage and qualification evidence remains readable but cannot establish eligibility", () => {
+  const input = fixture();
+  input.lineage.provenance = {
+    ...input.lineage.provenance,
+    authorityReference: 123,
+  };
+  input.qualification.provenance = {
+    ...input.qualification.provenance,
+    recordedAt: "2026-09-07T00:00:00",
+  };
+  const before = clone(input);
+  const result = evaluateEditorAssetReference(input);
+  assert.deepEqual(result, {
+    status: "REVIEW_REQUIRED",
+    eligible: false,
+    reasons: ["LINEAGE_EVIDENCE_MISSING", "QUALIFICATION_EVIDENCE_MISSING"],
+  });
+  assert.deepEqual(input, before);
+});
+
 test("tenant scope fails before exposing other-tenant assessment details", () => {
   const input = fixture(); input.qualification.tenantId = "other-tenant"; input.qualification.status = "INCOMPATIBLE";
   assert.deepEqual(evaluateEditorAssetReference(input), { status: "INELIGIBLE", eligible: false, reasons: ["TENANT_MISMATCH"] });

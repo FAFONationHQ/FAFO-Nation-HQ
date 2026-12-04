@@ -33,6 +33,146 @@ function assessment(lineage, purpose = "CUSTOMER_PRESENTATION", decision = "ALLO
   return { contractVersion: "NRDC-RIGHTS-1", tenantId: lineage.tenantId, identity: { designId: lineage.designId, nationalEditionId: lineage.nationalEditionId, productionMasterId: lineage.masterId, productionMasterVersion: lineage.versionRef, assetId: lineage.assetId }, purpose, usageDecision: decision, restrictionCodes: [], requiredConsentPurposes: ["CUSTOM_SHOP_GALLERY"], consent, provenance: evidence("rights", 4), decisionReasons: [], decisionAuthorityReference: id("human-rights-authority"), actorClass: "HUMAN", decisionVersion: 1 };
 }
 
+async function captureCustomerPresentationSnapshot(tenantId, presentationId) {
+  const [aggregate, eventHistory] = await prisma.$transaction([
+    prisma.galleryCustomerPresentation.findUnique({
+      where: { tenantId_id: { tenantId, id: presentationId } },
+      select: {
+        tenantId: true,
+        id: true,
+        mediaId: true,
+        masterId: true,
+        masterVersion: true,
+        assetId: true,
+        state: true,
+        version: true,
+        title: true,
+        shortLabel: true,
+        caption: true,
+        accessibilityKind: true,
+        altText: true,
+        role: true,
+        groupKey: true,
+        displayOrder: true,
+        locale: true,
+      },
+    }),
+    prisma.galleryCustomerPresentationEvent.findMany({
+      where: { tenantId, presentationId },
+      orderBy: [{ resultingVersion: "asc" }, { id: "asc" }],
+      select: {
+        tenantId: true,
+        id: true,
+        presentationId: true,
+        masterId: true,
+        masterVersion: true,
+        assetId: true,
+        operationId: true,
+        action: true,
+        previousState: true,
+        resultingState: true,
+        previousVersion: true,
+        resultingVersion: true,
+        metadataSnapshot: true,
+      },
+    }),
+  ], { isolationLevel: "RepeatableRead" });
+  return { aggregate, eventCount: eventHistory.length, eventHistory };
+}
+
+function customerPresentationAggregateFixture(lineage, name, metadata = informative(), overrides = {}) {
+  const prepared = request(lineage, name, "ESTABLISH", 0, metadata);
+  return {
+    tenantId: lineage.tenantId,
+    presentationId: prepared.presentationId,
+    mediaId: prepared.mediaId,
+    masterId: prepared.masterId,
+    masterVersion: prepared.masterVersion,
+    assetId: prepared.assetId,
+    state: "DRAFT",
+    version: 0,
+    metadata: structuredClone(prepared.metadata),
+    createdAt: at(20),
+    updatedAt: at(20),
+    ...overrides,
+  };
+}
+
+function customerPresentationEventFixture(aggregate, name, overrides = {}) {
+  return {
+    tenantId: aggregate.tenantId,
+    eventId: id(`${name}-event`),
+    presentationId: aggregate.presentationId,
+    masterId: aggregate.masterId,
+    masterVersion: aggregate.masterVersion,
+    assetId: aggregate.assetId,
+    operationId: id(`${name}-operation`),
+    requestFingerprint: id(`${name}-fingerprint`),
+    subjectId: actor,
+    action: "ESTABLISH",
+    previousState: null,
+    resultingState: "DRAFT",
+    previousVersion: null,
+    resultingVersion: 0,
+    metadataSnapshot: structuredClone(aggregate.metadata),
+    provenance: evidence(name, 20),
+    createdAt: at(20),
+    ...overrides,
+  };
+}
+
+const createCustomerPresentationAggregate = (tx, aggregate) => tx.$executeRaw`
+  INSERT INTO "GalleryCustomerPresentation" (
+    "tenantId", "id", "mediaId", "masterId", "masterVersion", "assetId",
+    "state", "version", "title", "shortLabel", "caption", "accessibilityKind",
+    "altText", "role", "groupKey", "displayOrder", "locale", "createdAt", "updatedAt"
+  ) VALUES (
+    ${aggregate.tenantId}, ${aggregate.presentationId}, ${aggregate.mediaId},
+    ${aggregate.masterId}, ${aggregate.masterVersion}, ${aggregate.assetId},
+    ${aggregate.state}, ${aggregate.version}, ${aggregate.metadata.title},
+    ${aggregate.metadata.shortLabel ?? null}, ${aggregate.metadata.caption ?? null},
+    ${aggregate.metadata.accessibilityKind}, ${aggregate.metadata.altText ?? null},
+    ${aggregate.metadata.role}, ${aggregate.metadata.groupKey ?? null},
+    ${aggregate.metadata.displayOrder}, ${aggregate.metadata.locale},
+    ${new Date(aggregate.createdAt)}, ${new Date(aggregate.updatedAt)}
+  )`;
+
+const advanceCustomerPresentationAggregate = (tx, aggregate, transition) => tx.$executeRaw`
+  UPDATE "GalleryCustomerPresentation"
+  SET "state" = ${transition.resultingState},
+      "version" = ${transition.resultingVersion},
+      "title" = ${transition.metadata.title},
+      "shortLabel" = ${transition.metadata.shortLabel ?? null},
+      "caption" = ${transition.metadata.caption ?? null},
+      "accessibilityKind" = ${transition.metadata.accessibilityKind},
+      "altText" = ${transition.metadata.altText ?? null},
+      "role" = ${transition.metadata.role},
+      "groupKey" = ${transition.metadata.groupKey ?? null},
+      "displayOrder" = ${transition.metadata.displayOrder},
+      "locale" = ${transition.metadata.locale},
+      "updatedAt" = ${new Date(transition.updatedAt)}
+  WHERE "tenantId" = ${aggregate.tenantId}
+    AND "id" = ${aggregate.presentationId}
+    AND "state" = ${transition.previousState}
+    AND "version" = ${transition.previousVersion}`;
+
+const insertCustomerPresentationEvent = (tx, event) => tx.$executeRaw`
+  INSERT INTO "GalleryCustomerPresentationEvent" (
+    "tenantId", "id", "presentationId", "masterId", "masterVersion", "assetId",
+    "operationId", "requestFingerprint", "subjectId", "action", "previousState",
+    "resultingState", "previousVersion", "resultingVersion", "metadataSnapshot",
+    "provenance", "createdAt"
+  ) VALUES (
+    ${event.tenantId}, ${event.eventId}, ${event.presentationId}, ${event.masterId},
+    ${event.masterVersion}, ${event.assetId}, ${event.operationId},
+    ${event.requestFingerprint}, ${event.subjectId}, ${event.action},
+    ${event.previousState}, ${event.resultingState}, ${event.previousVersion},
+    ${event.resultingVersion}, ${JSON.stringify(event.metadataSnapshot)}::jsonb,
+    ${JSON.stringify(event.provenance)}::jsonb, ${new Date(event.createdAt)}
+  )`;
+
+const assertCustomerPresentationSnapshotUnchanged = (before, after) => assert.deepEqual(after, before);
+
 beforeAll(async () => {
   const rows = await prisma.$queryRawUnsafe("SELECT current_database() AS database, current_user AS user");
   assert.equal(rows[0].database, process.env.COMMERCE_TEST_DATABASE ?? "fafo_foundation_commerce_v1d_test");
@@ -130,6 +270,117 @@ test("database constraints reject cross-lineage creation and immutable history m
   await assert.rejects(prisma.galleryCustomerPresentation.create({ data: { tenantId: tenantA, id: id("bad-presentation"), mediaId: id("bad-media"), masterId: lineage.masterId, masterVersion: 1, assetId: other.assetId, state: "DRAFT", version: 0, ...informative(), createdAt: new Date(at(21)), updatedAt: new Date(at(21)) } }));
   await assert.rejects(prisma.galleryCustomerPresentationEvent.update({ where: { tenantId_id: { tenantId: tenantA, id: establish.eventId } }, data: { subjectId: id("tampered") } }));
   await assert.rejects(prisma.galleryCustomerPresentationEvent.delete({ where: { tenantId_id: { tenantId: tenantA, id: establish.eventId } } }));
+});
+
+test("deferred completeness rejects presentation establishment without its immutable event", async () => {
+  const lineage = await seed("completeness-establish");
+  const aggregate = customerPresentationAggregateFixture(lineage, "completeness-establish");
+  const before = await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId);
+  await assert.rejects(
+    prisma.$transaction(async (tx) => createCustomerPresentationAggregate(tx, aggregate)),
+    /requires an exact immutable event/,
+  );
+  assertCustomerPresentationSnapshotUnchanged(
+    before,
+    await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId),
+  );
+});
+
+test("deferred completeness rejects a presentation transition without its event and rolls back exactly", async () => {
+  const lineage = await seed("completeness-transition");
+  const aggregate = customerPresentationAggregateFixture(lineage, "completeness-transition");
+  assert.equal((await presentations.apply(access(), request(lineage, "completeness-transition"))).ok, true);
+  const before = await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId);
+  await assert.rejects(prisma.$transaction(async (tx) => advanceCustomerPresentationAggregate(tx, aggregate, {
+    previousState: "DRAFT", resultingState: "READY",
+    previousVersion: 0, resultingVersion: 1,
+    metadata: aggregate.metadata, updatedAt: at(21),
+  })), /requires an exact immutable event/);
+  assertCustomerPresentationSnapshotUnchanged(
+    before,
+    await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId),
+  );
+});
+
+test("deferred completeness rejects a missing intermediate presentation event", async () => {
+  const lineage = await seed("completeness-intermediate");
+  const aggregate = customerPresentationAggregateFixture(lineage, "completeness-intermediate");
+  assert.equal((await presentations.apply(access(), request(lineage, "completeness-intermediate"))).ok, true);
+  const before = await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId);
+  await assert.rejects(prisma.$transaction(async (tx) => {
+    await advanceCustomerPresentationAggregate(tx, aggregate, {
+      previousState: "DRAFT", resultingState: "READY",
+      previousVersion: 0, resultingVersion: 1,
+      metadata: aggregate.metadata, updatedAt: at(21),
+    });
+    await insertCustomerPresentationEvent(tx, customerPresentationEventFixture(aggregate, "completeness-intermediate-ready", {
+      action: "MARK_READY", previousState: "DRAFT", resultingState: "READY",
+      previousVersion: 0, resultingVersion: 1, createdAt: at(21),
+    }));
+    await advanceCustomerPresentationAggregate(tx, aggregate, {
+      previousState: "READY", resultingState: "RETIRED",
+      previousVersion: 1, resultingVersion: 2,
+      metadata: aggregate.metadata, updatedAt: at(22),
+    });
+  }), /requires an exact immutable event/);
+  assertCustomerPresentationSnapshotUnchanged(
+    before,
+    await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId),
+  );
+});
+
+test("deferred completeness accepts a complete multi-transition presentation transaction", async () => {
+  const lineage = await seed("completeness-valid");
+  const aggregate = customerPresentationAggregateFixture(lineage, "completeness-valid");
+  assert.equal((await presentations.apply(access(), request(lineage, "completeness-valid"))).ok, true);
+  await prisma.$transaction(async (tx) => {
+    await advanceCustomerPresentationAggregate(tx, aggregate, {
+      previousState: "DRAFT", resultingState: "READY",
+      previousVersion: 0, resultingVersion: 1,
+      metadata: aggregate.metadata, updatedAt: at(21),
+    });
+    await insertCustomerPresentationEvent(tx, customerPresentationEventFixture(aggregate, "completeness-valid-ready", {
+      action: "MARK_READY", previousState: "DRAFT", resultingState: "READY",
+      previousVersion: 0, resultingVersion: 1, createdAt: at(21),
+    }));
+    await advanceCustomerPresentationAggregate(tx, aggregate, {
+      previousState: "READY", resultingState: "RETIRED",
+      previousVersion: 1, resultingVersion: 2,
+      metadata: aggregate.metadata, updatedAt: at(22),
+    });
+    await insertCustomerPresentationEvent(tx, customerPresentationEventFixture(aggregate, "completeness-valid-retire", {
+      action: "RETIRE", previousState: "READY", resultingState: "RETIRED",
+      previousVersion: 1, resultingVersion: 2, createdAt: at(22),
+    }));
+  });
+  const after = await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId);
+  assert.equal(after.aggregate.state, "RETIRED");
+  assert.equal(after.aggregate.version, 2);
+  assert.deepEqual(after.eventHistory.map((event) => event.resultingVersion), [0, 1, 2]);
+});
+
+test("deferred completeness rejects presentation metadata that does not match its transition", async () => {
+  const lineage = await seed("completeness-metadata");
+  const aggregate = customerPresentationAggregateFixture(lineage, "completeness-metadata");
+  assert.equal((await presentations.apply(access(), request(lineage, "completeness-metadata"))).ok, true);
+  const before = await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId);
+  const changed = informative("Transition-specific metadata");
+  await assert.rejects(prisma.$transaction(async (tx) => {
+    await advanceCustomerPresentationAggregate(tx, aggregate, {
+      previousState: "DRAFT", resultingState: "DRAFT",
+      previousVersion: 0, resultingVersion: 1,
+      metadata: changed, updatedAt: at(21),
+    });
+    await insertCustomerPresentationEvent(tx, customerPresentationEventFixture(aggregate, "completeness-metadata-event", {
+      action: "UPDATE_METADATA", previousState: "DRAFT", resultingState: "DRAFT",
+      previousVersion: 0, resultingVersion: 1,
+      metadataSnapshot: aggregate.metadata, createdAt: at(21),
+    }));
+  }), /requires an exact immutable event/);
+  assertCustomerPresentationSnapshotUnchanged(
+    before,
+    await captureCustomerPresentationSnapshot(tenantA, aggregate.presentationId),
+  );
 });
 
 test("purpose-specific rights persistence does not reinterpret editor evidence", async () => {

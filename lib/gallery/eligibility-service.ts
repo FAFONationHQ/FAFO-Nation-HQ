@@ -5,6 +5,7 @@ import type {
   EditorAssetEligibilityPurpose,
 } from "../domain/editor-assets.ts";
 import { evaluateEditorAssetReference } from "../domain/editor-assets.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { EditorProductBinding } from "../domain/editor.ts";
 import {
   galleryQualificationCoverageKey,
@@ -94,6 +95,10 @@ export class GalleryEligibilityService {
     const lineage = lineageResult.value;
     const coverageKey = galleryQualificationCoverageKey(input.identity, input.product);
     const rightsRecord = rightsResult.value[0];
+    const rights = rightsRecord?.value;
+    const rightsForEvaluation = rights && authorityEvidenceFieldsAreValid(rights.provenance)
+      ? rights
+      : rights ? Object.freeze({ ...rights, provenance: undefined }) : undefined;
     const qualificationRecord = qualificationsResult.value.find(
       (candidate) => candidate.coverageKey === coverageKey,
     ) ?? qualificationsResult.value[0];
@@ -108,7 +113,7 @@ export class GalleryEligibilityService {
         lifecycle: lineage.version.lifecycle,
         provenance: lineage.asset.provenance,
       },
-      rights: rightsRecord?.value,
+      rights: rightsForEvaluation,
       qualification: qualificationRecord?.value,
       purpose,
     });

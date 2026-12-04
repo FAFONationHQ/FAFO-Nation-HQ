@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import type { GalleryAccess } from "./repository.ts";
 
@@ -133,10 +134,6 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference)
-  && validId(value.authorityReference)
-  && validDate(value.recordedAt);
 const permitted = (access: GalleryAccess): boolean =>
   validId(access.tenantId)
   && validId(access.authorization.subjectId)
@@ -306,7 +303,7 @@ export class PrismaGalleryTransformationRepository {
   ): Promise<GalleryTransformationResult> {
     if (!permitted(access)) return failed("FORBIDDEN");
     if (![request.transformationId, request.operationId, request.validationId].every(validId)
-      || !validEvidence(request.provenance) || !validDate(request.createdAt)) return failed("INVALID_REQUEST");
+      || !authorityEvidenceFieldsAreValid(request.provenance) || !validDate(request.createdAt)) return failed("INVALID_REQUEST");
     const recipe = canonicalizeGalleryTransformationRecipe(request.recipe);
     if (!recipe || !SHA256.test(recipe.recipeFingerprint)) return failed("INVALID_REQUEST");
     const fingerprint = requestFingerprint(access.tenantId, request, recipe);

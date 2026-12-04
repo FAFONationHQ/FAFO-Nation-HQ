@@ -22,29 +22,83 @@ enum AuthenticationIdentityStatus {
   REVOKED
 }
 
+enum TenantMembershipStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ProductDefinitionLifecycle {
+  DRAFT
+  ACTIVE
+  RETIRED
+  WITHDRAWN
+}
+
+enum ProductCollectionMemberKind {
+  PRODUCT
+  VARIANT
+}
+
+enum ProductQualificationState {
+  COMPATIBLE
+  INCOMPATIBLE
+  REQUIRES_REVIEW
+  UNKNOWN
+  STALE
+  WITHDRAWN
+}
+
+enum QualificationAuthorityLifecycle {
+  ACTIVE
+  INVALIDATED
+  SUPERSEDED
+  WITHDRAWN
+}
+
+enum QualificationAuthorityOperationAction {
+  ESTABLISH
+  INVALIDATE
+  REQUALIFY
+  SUPERSEDE
+  WITHDRAW
+}
+
 model Tenant {
-  id                     String       @id
-  status                 TenantStatus
+  id                    String       @id
+  status                TenantStatus
   provisioningReference String
   suspensionEffectiveAt DateTime?
-  suspensionReason       String?
-  createdAt              DateTime     @default(now())
-  updatedAt              DateTime     @updatedAt
+  suspensionReason      String?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  memberships                      TenantMembership[]
+  productDefinitions               ProductDefinition[]
+  productVariants                  ProductVariant[]
+  productSurfaces                  ProductSurface[]
+  productNationalEditions          ProductNationalEdition[]
+  productCollections               ProductCollection[]
+  productCollectionMemberships     ProductCollectionMembership[]
+  productArtworkQualifications     ProductArtworkQualification[]
+  qualificationApplicabilityScopes QualificationApplicabilityScope[]
+  qualificationAuthorities         QualificationAuthority[]
+  qualificationAuthorityEvents     QualificationAuthorityEvent[]
+  qualificationAuthorityOperations QualificationAuthorityOperation[]
 
   @@index([status, updatedAt])
 }
 
 model User {
-  id                     String       @id @default(cuid())
-  email                  String       @unique
-  firstName              String?
-  lastName               String?
-  callsign               String?      @unique
-  phone                   String?
-  status                  MemberStatus
-  provisioningReference  String
-  suspensionEffectiveAt  DateTime?
-  suspensionReason       String?
+  id                    String       @id @default(cuid())
+  email                 String       @unique
+  firstName             String?
+  lastName              String?
+  callsign              String?      @unique
+  phone                 String?
+  status                MemberStatus
+  provisioningReference String
+  suspensionEffectiveAt DateTime?
+  suspensionReason      String?
 
   role String @default("MEMBER")
 
@@ -52,6 +106,7 @@ model User {
   updatedAt DateTime @updatedAt
 
   authenticationIdentities AuthenticationIdentity[]
+  memberships              TenantMembership[]
 
   @@index([status, updatedAt])
 }
@@ -75,6 +130,372 @@ model AuthenticationIdentity {
   @@index([memberId, status])
 }
 
+model TenantMembership {
+  id                    String                 @id @default(cuid())
+  memberId              String
+  tenantId              String
+  status                TenantMembershipStatus
+  provisioningReference String
+  suspensionEffectiveAt DateTime?
+  suspensionReason      String?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  member User   @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([memberId, tenantId])
+  @@index([memberId, status])
+  @@index([tenantId, status])
+}
+
+model ProductDefinition {
+  tenantId                   String
+  id                         String
+  version                    Int
+  definitionVersion          String
+  lifecycle                  ProductDefinitionLifecycle
+  operationId                String
+  requestFingerprint         String
+  supersedesVersion          Int?
+  declaredVariantIds         Json
+  declaredNationalEditionIds Json
+  declaredCollectionIds      Json
+  providerMappings           Json
+  createdAt                  DateTime                   @default(now())
+
+  tenant                           Tenant                            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  variants                         ProductVariant[]
+  nationalEditions                 ProductNationalEdition[]
+  collectionMemberships            ProductCollectionMembership[]     @relation("ProductCollectionMembershipProduct")
+  qualifications                   ProductArtworkQualification[]
+  qualificationApplicabilityScopes QualificationApplicabilityScope[]
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, operationId])
+  @@unique([tenantId, id, version, definitionVersion])
+  @@index([tenantId, id, version])
+  @@index([tenantId, lifecycle, createdAt])
+}
+
+model ProductVariant {
+  tenantId           String
+  id                 String
+  version            Int
+  definitionVersion  String
+  productId          String
+  productVersion     Int
+  operationId        String
+  requestFingerprint String
+  supersedesVersion  Int?
+  declaredSurfaceIds Json
+  providerMappings   Json
+  createdAt          DateTime @default(now())
+
+  tenant                           Tenant                            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  product                          ProductDefinition                 @relation(fields: [tenantId, productId, productVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  surfaces                         ProductSurface[]
+  collectionMemberships            ProductCollectionMembership[]     @relation("ProductCollectionMembershipVariant")
+  qualifications                   ProductArtworkQualification[]
+  qualificationApplicabilityScopes QualificationApplicabilityScope[]
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, operationId])
+  @@unique([tenantId, id, version, productId, productVersion], map: "ProductVariant_exact_product_key")
+  @@unique([tenantId, id, version, productId, productVersion, definitionVersion], map: "ProductVariant_exact_definition_key")
+  @@index([tenantId, productId, productVersion])
+}
+
+model ProductSurface {
+  tenantId           String
+  id                 String
+  version            Int
+  definitionVersion  String
+  productId          String
+  productVersion     Int
+  variantId          String
+  variantVersion     Int
+  operationId        String
+  requestFingerprint String
+  supersedesVersion  Int?
+  createdAt          DateTime @default(now())
+
+  tenant                           Tenant                            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  variant                          ProductVariant                    @relation(fields: [tenantId, variantId, variantVersion, productId, productVersion], references: [tenantId, id, version, productId, productVersion], onDelete: Restrict, onUpdate: Restrict)
+  qualifications                   ProductArtworkQualification[]
+  qualificationApplicabilityScopes QualificationApplicabilityScope[]
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, operationId])
+  @@unique([tenantId, id, version, productId, productVersion, variantId, variantVersion], map: "ProductSurface_exact_variant_key")
+  @@unique([tenantId, id, version, productId, productVersion, variantId, variantVersion, definitionVersion], map: "ProductSurface_exact_definition_key")
+  @@index([tenantId, variantId, variantVersion])
+}
+
+model ProductNationalEdition {
+  tenantId           String
+  id                 String
+  version            Int
+  definitionVersion  String
+  productId          String
+  productVersion     Int
+  editionCode        String
+  operationId        String
+  requestFingerprint String
+  supersedesVersion  Int?
+  createdAt          DateTime @default(now())
+
+  tenant                           Tenant                            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  product                          ProductDefinition                 @relation(fields: [tenantId, productId, productVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  qualifications                   ProductArtworkQualification[]
+  qualificationApplicabilityScopes QualificationApplicabilityScope[]
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, operationId])
+  @@unique([tenantId, id, version, productId, productVersion], map: "ProductNationalEdition_exact_product_key")
+  @@unique([tenantId, id, version, productId, productVersion, definitionVersion], map: "ProductNationalEdition_exact_definition_key")
+  @@index([tenantId, productId, productVersion, editionCode])
+}
+
+model ProductCollection {
+  tenantId           String
+  id                 String
+  version            Int
+  definitionVersion  String
+  operationId        String
+  requestFingerprint String
+  supersedesVersion  Int?
+  createdAt          DateTime @default(now())
+
+  tenant      Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  memberships ProductCollectionMembership[]
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, operationId])
+  @@index([tenantId, id, version])
+}
+
+model ProductCollectionMembership {
+  tenantId           String
+  id                 String
+  collectionId       String
+  collectionVersion  Int
+  memberKind         ProductCollectionMemberKind
+  productId          String
+  productVersion     Int
+  variantId          String?
+  variantVersion     Int?
+  operationId        String
+  requestFingerprint String
+  createdAt          DateTime                    @default(now())
+
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  collection ProductCollection @relation(fields: [tenantId, collectionId, collectionVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  product    ProductDefinition @relation("ProductCollectionMembershipProduct", fields: [tenantId, productId, productVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  variant    ProductVariant?   @relation("ProductCollectionMembershipVariant", fields: [tenantId, variantId, variantVersion, productId, productVersion], references: [tenantId, id, version, productId, productVersion], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, id])
+  @@unique([tenantId, operationId])
+  @@index([tenantId, collectionId, collectionVersion])
+  @@index([tenantId, productId, productVersion])
+  @@index([tenantId, variantId, variantVersion])
+}
+
+model ProductArtworkQualification {
+  tenantId                         String
+  id                               String
+  version                          Int
+  decisionVersion                  String
+  operationId                      String
+  requestFingerprint               String
+  supersedesVersion                Int?
+  state                            ProductQualificationState
+  artworkMasterAuthority           String
+  artworkMasterId                  String
+  artworkMasterVersion             Int
+  artworkMasterVersionRef          String
+  exactAssetAuthority              String
+  exactAssetId                     String
+  exactAssetVersion                String
+  productId                        String
+  productVersion                   Int
+  productDefinitionVersion         String
+  variantId                        String
+  variantVersion                   Int
+  variantDefinitionVersion         String
+  surfaceId                        String
+  surfaceVersion                   Int
+  surfaceDefinitionVersion         String
+  nationalEditionId                String?
+  nationalEditionVersion           Int?
+  nationalEditionDefinitionVersion String?
+  manufacturingAuthority           String
+  manufacturingCapabilityId        String
+  manufacturingCapabilityVersion   String
+  policyAuthority                  String
+  policyId                         String
+  policyVersion                    String
+  qualificationVersion             String
+  evidence                         Json
+  dependencyProvenance             Json
+  invalidationReason               String?
+  decidedAt                        DateTime
+  createdAt                        DateTime                  @default(now())
+
+  tenant                   Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  galleryAsset             GalleryAsset             @relation(fields: [tenantId, exactAssetId, artworkMasterId, artworkMasterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, onUpdate: Restrict)
+  product                  ProductDefinition        @relation(fields: [tenantId, productId, productVersion, productDefinitionVersion], references: [tenantId, id, version, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  variant                  ProductVariant           @relation(fields: [tenantId, variantId, variantVersion, productId, productVersion, variantDefinitionVersion], references: [tenantId, id, version, productId, productVersion, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  surface                  ProductSurface           @relation(fields: [tenantId, surfaceId, surfaceVersion, productId, productVersion, variantId, variantVersion, surfaceDefinitionVersion], references: [tenantId, id, version, productId, productVersion, variantId, variantVersion, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  nationalEdition          ProductNationalEdition?  @relation(fields: [tenantId, nationalEditionId, nationalEditionVersion, productId, productVersion, nationalEditionDefinitionVersion], references: [tenantId, id, version, productId, productVersion, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  qualificationAuthorities QualificationAuthority[]
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, operationId])
+  @@index([tenantId, productId, productVersion, state])
+  @@index([tenantId, exactAssetId, artworkMasterId, artworkMasterVersion])
+  @@index([tenantId, id, version])
+}
+
+model QualificationApplicabilityScope {
+  tenantId                         String
+  id                               String
+  assetAuthorityBindingId          String
+  artworkMasterId                  String
+  artworkMasterVersion             Int
+  exactAssetId                     String
+  productId                        String
+  productVersion                   Int
+  productDefinitionVersion         String
+  variantId                        String
+  variantVersion                   Int
+  variantDefinitionVersion         String
+  surfaceId                        String
+  surfaceVersion                   Int
+  surfaceDefinitionVersion         String
+  nationalEditionId                String?
+  nationalEditionVersion           Int?
+  nationalEditionDefinitionVersion String?
+  manufacturingAuthority           String
+  manufacturingCapabilityId        String
+  manufacturingCapabilityVersion   String
+  policyAuthority                  String
+  policyId                         String
+  policyVersion                    String
+  qualificationVersion             String
+  currentAuthorityId               String?
+  currentAuthorityVersion          Int?
+  authorityVersion                 Int
+  createdAt                        DateTime
+  updatedAt                        DateTime
+
+  tenant                Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assetAuthorityBinding GalleryAssetAuthorityBinding  @relation(fields: [tenantId, assetAuthorityBindingId, exactAssetId, artworkMasterId, artworkMasterVersion], references: [tenantId, id, assetId, masterId, masterVersion], onDelete: Restrict, onUpdate: Restrict)
+  product               ProductDefinition             @relation(fields: [tenantId, productId, productVersion, productDefinitionVersion], references: [tenantId, id, version, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  variant               ProductVariant                @relation(fields: [tenantId, variantId, variantVersion, productId, productVersion, variantDefinitionVersion], references: [tenantId, id, version, productId, productVersion, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  surface               ProductSurface                @relation(fields: [tenantId, surfaceId, surfaceVersion, productId, productVersion, variantId, variantVersion, surfaceDefinitionVersion], references: [tenantId, id, version, productId, productVersion, variantId, variantVersion, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  nationalEdition       ProductNationalEdition?       @relation(fields: [tenantId, nationalEditionId, nationalEditionVersion, productId, productVersion, nationalEditionDefinitionVersion], references: [tenantId, id, version, productId, productVersion, definitionVersion], onDelete: Restrict, onUpdate: Restrict)
+  currentAuthority      QualificationAuthority?       @relation("QualificationScopeCurrentAuthority", fields: [tenantId, currentAuthorityId, currentAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  authorities           QualificationAuthority[]      @relation("QualificationScopeAuthorities")
+  events                QualificationAuthorityEvent[]
+  operations            QualificationAuthorityOperation[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, id, authorityVersion], map: "QualificationApplicabilityScope_authority_version_key")
+  @@unique([tenantId, currentAuthorityId, currentAuthorityVersion], map: "QualificationApplicabilityScope_current_authority_key")
+  @@unique([tenantId, assetAuthorityBindingId, exactAssetId, artworkMasterId, artworkMasterVersion, productId, productVersion, productDefinitionVersion, variantId, variantVersion, variantDefinitionVersion, surfaceId, surfaceVersion, surfaceDefinitionVersion, nationalEditionId, nationalEditionVersion, nationalEditionDefinitionVersion, manufacturingAuthority, manufacturingCapabilityId, manufacturingCapabilityVersion, policyAuthority, policyId, policyVersion, qualificationVersion], map: "QualificationApplicabilityScope_exact_key")
+  @@index([tenantId, currentAuthorityId, currentAuthorityVersion])
+}
+
+model QualificationAuthority {
+  tenantId                        String
+  id                              String
+  version                         Int
+  applicabilityScopeId            String
+  qualificationId                 String
+  qualificationPersistenceVersion Int
+  lifecycle                       QualificationAuthorityLifecycle
+  predecessorAuthorityId          String?
+  predecessorAuthorityVersion     Int?
+  replacementAuthorityId          String?
+  replacementAuthorityVersion     Int?
+  provenance                      Json
+  createdAt                       DateTime
+
+  tenant             Tenant                           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  applicabilityScope QualificationApplicabilityScope  @relation("QualificationScopeAuthorities", fields: [tenantId, applicabilityScopeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  currentForScope    QualificationApplicabilityScope? @relation("QualificationScopeCurrentAuthority")
+  qualification      ProductArtworkQualification      @relation(fields: [tenantId, qualificationId, qualificationPersistenceVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  predecessor        QualificationAuthority?          @relation("QualificationAuthorityReplacement", fields: [tenantId, predecessorAuthorityId, predecessorAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  replacement        QualificationAuthority?          @relation("QualificationAuthorityPredecessor", fields: [tenantId, replacementAuthorityId, replacementAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  replacedBy         QualificationAuthority[]         @relation("QualificationAuthorityReplacement")
+  replaces           QualificationAuthority[]         @relation("QualificationAuthorityPredecessor")
+  previousEvents     QualificationAuthorityEvent[]    @relation("QualificationAuthorityEventPrevious")
+  resultingEvents    QualificationAuthorityEvent[]    @relation("QualificationAuthorityEventResulting")
+  startingOperations QualificationAuthorityOperation[] @relation("QualificationAuthorityOperationStarting")
+  finalOperations    QualificationAuthorityOperation[] @relation("QualificationAuthorityOperationFinal")
+
+  @@id([tenantId, id, version])
+  @@unique([tenantId, applicabilityScopeId, version], map: "QualificationAuthority_scope_version_key")
+  @@unique([tenantId, predecessorAuthorityId, predecessorAuthorityVersion], map: "QualificationAuthority_predecessor_key")
+  @@unique([tenantId, replacementAuthorityId, replacementAuthorityVersion], map: "QualificationAuthority_replacement_key")
+  @@index([tenantId, qualificationId, qualificationPersistenceVersion])
+  @@index([tenantId, applicabilityScopeId, lifecycle])
+}
+
+model QualificationAuthorityOperation {
+  tenantId                         String
+  id                               String
+  requestFingerprint               String
+  action                           QualificationAuthorityOperationAction
+  applicabilityScopeId             String
+  expectedStartingAuthorityId      String?
+  expectedStartingAuthorityVersion Int?
+  expectedFinalAuthorityId         String
+  expectedFinalAuthorityVersion    Int
+  requiredTransitionCount          Int
+  requiredEventCount               Int
+  createdAt                        DateTime
+
+  tenant                Tenant                          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  applicabilityScope    QualificationApplicabilityScope @relation(fields: [tenantId, applicabilityScopeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  expectedStartingAuthority QualificationAuthority?     @relation("QualificationAuthorityOperationStarting", fields: [tenantId, expectedStartingAuthorityId, expectedStartingAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  expectedFinalAuthority    QualificationAuthority      @relation("QualificationAuthorityOperationFinal", fields: [tenantId, expectedFinalAuthorityId, expectedFinalAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  events                 QualificationAuthorityEvent[]
+
+  @@id([tenantId, id])
+  @@index([tenantId, applicabilityScopeId, createdAt])
+  @@index([tenantId, expectedStartingAuthorityId, expectedStartingAuthorityVersion])
+  @@index([tenantId, expectedFinalAuthorityId, expectedFinalAuthorityVersion])
+}
+
+model QualificationAuthorityEvent {
+  tenantId                  String
+  id                        String
+  applicabilityScopeId      String
+  operationId               String
+  requestFingerprint        String
+  previousAuthorityId       String?
+  previousAuthorityVersion  Int?
+  resultingAuthorityId      String
+  resultingAuthorityVersion Int
+  previousLifecycle         QualificationAuthorityLifecycle?
+  resultingLifecycle        QualificationAuthorityLifecycle
+  provenance                Json
+  createdAt                 DateTime
+
+  tenant             Tenant                          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  applicabilityScope QualificationApplicabilityScope @relation(fields: [tenantId, applicabilityScopeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  operation          QualificationAuthorityOperation @relation(fields: [tenantId, operationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  previousAuthority  QualificationAuthority?         @relation("QualificationAuthorityEventPrevious", fields: [tenantId, previousAuthorityId, previousAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+  resultingAuthority QualificationAuthority          @relation("QualificationAuthorityEventResulting", fields: [tenantId, resultingAuthorityId, resultingAuthorityVersion], references: [tenantId, id, version], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, id])
+  @@index([tenantId, operationId])
+  @@unique([tenantId, applicabilityScopeId, resultingAuthorityVersion], map: "QualificationAuthorityEvent_scope_version_key")
+  @@index([tenantId, applicabilityScopeId, createdAt])
+}
+
 model EditorBuild {
   tenantId             String
   id                   String
@@ -93,18 +514,18 @@ model EditorBuild {
 }
 
 model EditorRevision {
-  tenantId         String
-  id               String
-  buildId          String
-  sequence         Int
-  parentRevisionId String?
-  createdBy        Json
-  stateFingerprint String
-  saveOperationId String?
+  tenantId               String
+  id                     String
+  buildId                String
+  sequence               Int
+  parentRevisionId       String?
+  createdBy              Json
+  stateFingerprint       String
+  saveOperationId        String?
   saveRequestFingerprint String?
-  canonicalState   Json
-  createdAt        DateTime
-  build            EditorBuild @relation(fields: [tenantId, buildId], references: [tenantId, id], onDelete: Restrict)
+  canonicalState         Json
+  createdAt              DateTime
+  build                  EditorBuild @relation(fields: [tenantId, buildId], references: [tenantId, id], onDelete: Restrict)
 
   @@id([tenantId, id])
   @@unique([tenantId, buildId, sequence])
@@ -113,82 +534,90 @@ model EditorRevision {
 }
 
 model GalleryDesign {
-  tenantId String
-  id String
+  tenantId  String
+  id        String
   createdAt DateTime
-  masters GalleryProductionMaster[]
+  masters   GalleryProductionMaster[]
+
   @@id([tenantId, id])
 }
 
 model GalleryProductionMaster {
-  tenantId String
-  id String
-  designId String
+  tenantId          String
+  id                String
+  designId          String
   nationalEditionId String?
-  currentVersion Int
-  createdAt DateTime
-  design GalleryDesign @relation(fields: [tenantId, designId], references: [tenantId, id], onDelete: Restrict)
-  versions GalleryMasterVersion[]
+  currentVersion    Int
+  createdAt         DateTime
+  design            GalleryDesign          @relation(fields: [tenantId, designId], references: [tenantId, id], onDelete: Restrict)
+  versions          GalleryMasterVersion[]
+
   @@id([tenantId, id])
   @@index([tenantId, designId, nationalEditionId])
 }
 
 model GalleryMasterVersion {
-  tenantId String
-  masterId String
-  version Int
-  versionRef String
-  lifecycle String
-  provenance Json
-  createdAt DateTime
-  master GalleryProductionMaster @relation(fields: [tenantId, masterId], references: [tenantId, id], onDelete: Restrict)
-  derivatives GalleryDerivative[]
-  assets GalleryAsset[]
-  rights GalleryRightsAssessment[]
-  qualifications GalleryQualification[]
+  tenantId               String
+  masterId               String
+  version                Int
+  versionRef             String
+  lifecycle              String
+  provenance             Json
+  createdAt              DateTime
+  master                 GalleryProductionMaster        @relation(fields: [tenantId, masterId], references: [tenantId, id], onDelete: Restrict)
+  derivatives            GalleryDerivative[]
+  assets                 GalleryAsset[]
+  rights                 GalleryRightsAssessment[]
+  qualifications         GalleryQualification[]
+  assetAuthorityBindings GalleryAssetAuthorityBinding[]
   publicationAuthorities GalleryPublicationAuthority[]
-  customerPresentations GalleryCustomerPresentation[]
+  customerPresentations  GalleryCustomerPresentation[]
+
   @@id([tenantId, masterId, version])
   @@unique([tenantId, masterId, versionRef])
 }
 
 model GalleryDerivative {
-  tenantId String
-  id String
-  masterId String
-  masterVersion Int
-  provenance Json
-  createdAt DateTime
-  masterVersionRecord GalleryMasterVersion @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
-  assets GalleryAsset[]
+  tenantId                   String
+  id                         String
+  masterId                   String
+  masterVersion              Int
+  provenance                 Json
+  createdAt                  DateTime
+  masterVersionRecord        GalleryMasterVersion                         @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
+  assets                     GalleryAsset[]
   transformationRegistration GalleryTransformationDerivativeRegistration?
+
   @@id([tenantId, id])
   @@unique([tenantId, id, masterId, masterVersion])
   @@index([tenantId, masterId, masterVersion])
 }
 
 model GalleryAsset {
-  tenantId String
-  id String
-  masterId String
-  masterVersion Int
-  derivativeId String?
-  role String
-  checksum String
-  mimeType String
-  byteSize BigInt
-  storageReference String
-  provenance Json
-  createdAt DateTime
-  masterVersionRecord GalleryMasterVersion @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
-  derivative GalleryDerivative? @relation(fields: [tenantId, derivativeId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
-  rights GalleryRightsAssessment[]
-  qualifications GalleryQualification[]
-  ingestionAttempts GalleryIngestionAttempt[]
+  tenantId                          String
+  id                                String
+  masterId                          String
+  masterVersion                     Int
+  derivativeId                      String?
+  role                              String
+  checksum                          String
+  mimeType                          String
+  byteSize                          BigInt
+  storageReference                  String
+  provenance                        Json
+  createdAt                         DateTime
+  masterVersionRecord               GalleryMasterVersion                          @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
+  derivative                        GalleryDerivative?                            @relation(fields: [tenantId, derivativeId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+  rights                            GalleryRightsAssessment[]
+  qualifications                    GalleryQualification[]
+  ingestionAttempts                 GalleryIngestionAttempt[]
   sourceTransformationRegistrations GalleryTransformationDerivativeRegistration[] @relation("GalleryTransformationSourceAsset")
-  outputTransformationRegistration GalleryTransformationDerivativeRegistration? @relation("GalleryTransformationOutputAsset")
-  publicationAuthority GalleryPublicationAuthority?
-  customerPresentation GalleryCustomerPresentation?
+  outputTransformationRegistration  GalleryTransformationDerivativeRegistration?  @relation("GalleryTransformationOutputAsset")
+  authorityBinding                  GalleryAssetAuthorityBinding?
+  publicationAuthority              GalleryPublicationAuthority?
+  customerPresentation              GalleryCustomerPresentation?
+  productArtworkQualifications      ProductArtworkQualification[]
+
   @@id([tenantId, id])
   @@unique([tenantId, id, masterId, masterVersion])
   @@index([tenantId, checksum])
@@ -196,19 +625,68 @@ model GalleryAsset {
   @@index([tenantId, derivativeId])
 }
 
+model GalleryAssetAuthorityBinding {
+  tenantId                         String
+  id                               String
+  masterId                         String
+  masterVersion                    Int
+  assetId                          String
+  state                            String
+  version                          Int
+  createdAt                        DateTime
+  updatedAt                        DateTime
+  masterVersionRecord              GalleryMasterVersion                @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict, onUpdate: Restrict, map: "GalleryAssetAuthorityBinding_version_fkey")
+  asset                            GalleryAsset                        @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, onUpdate: Restrict, map: "GalleryAssetAuthorityBinding_asset_fkey")
+  events                           GalleryAssetAuthorityBindingEvent[]
+  qualificationApplicabilityScopes QualificationApplicabilityScope[]
+
+  @@id([tenantId, id])
+  @@unique([tenantId, assetId], map: "GalleryAssetAuthorityBinding_tenant_asset_key")
+  @@unique([tenantId, assetId, masterId, masterVersion], map: "GalleryAssetAuthorityBinding_asset_lineage_key")
+  @@unique([tenantId, id, masterId, masterVersion, assetId], map: "GalleryAssetAuthorityBinding_exact_identity_key")
+  @@index([tenantId, masterId, masterVersion], map: "GalleryAssetAuthorityBinding_lineage_idx")
+  @@index([tenantId, state, updatedAt], map: "GalleryAssetAuthorityBinding_state_idx")
+}
+
+model GalleryAssetAuthorityBindingEvent {
+  tenantId           String
+  id                 String
+  bindingId          String
+  masterId           String
+  masterVersion      Int
+  assetId            String
+  operationId        String
+  requestFingerprint String
+  subjectId          String
+  action             String
+  previousState      String?
+  resultingState     String
+  previousVersion    Int?
+  resultingVersion   Int
+  provenance         Json
+  createdAt          DateTime
+  binding            GalleryAssetAuthorityBinding @relation(fields: [tenantId, bindingId, masterId, masterVersion, assetId], references: [tenantId, id, masterId, masterVersion, assetId], onDelete: Restrict, onUpdate: Restrict, map: "GalleryAssetAuthorityBindingEvent_binding_fkey")
+
+  @@id([tenantId, id])
+  @@unique([tenantId, operationId], map: "GalleryAssetAuthorityBindingEvent_tenant_operation_key")
+  @@unique([tenantId, bindingId, resultingVersion], map: "GalleryAssetAuthorityBindingEvent_binding_version_key")
+  @@index([tenantId, bindingId, createdAt], map: "GalleryAssetAuthorityBindingEvent_history_idx")
+}
+
 model GalleryPublicationAuthority {
-  tenantId String
-  id String
-  masterId String
-  masterVersion Int
-  assetId String
-  state String
-  version Int
-  createdAt DateTime
-  updatedAt DateTime
-  masterVersionRecord GalleryMasterVersion @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
-  asset GalleryAsset @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
-  events GalleryPublicationAuthorityEvent[]
+  tenantId            String
+  id                  String
+  masterId            String
+  masterVersion       Int
+  assetId             String
+  state               String
+  version             Int
+  createdAt           DateTime
+  updatedAt           DateTime
+  masterVersionRecord GalleryMasterVersion               @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
+  asset               GalleryAsset                       @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+  events              GalleryPublicationAuthorityEvent[]
+
   @@id([tenantId, id])
   @@unique([tenantId, assetId])
   @@unique([tenantId, assetId, masterId, masterVersion])
@@ -218,22 +696,23 @@ model GalleryPublicationAuthority {
 }
 
 model GalleryPublicationAuthorityEvent {
-  tenantId String
-  id String
-  authorityId String
-  masterId String
-  masterVersion Int
-  assetId String
-  operationId String
+  tenantId           String
+  id                 String
+  authorityId        String
+  masterId           String
+  masterVersion      Int
+  assetId            String
+  operationId        String
   requestFingerprint String
-  subjectId String
-  action String
-  previousState String?
-  resultingState String
-  resultingVersion Int
-  provenance Json
-  createdAt DateTime
-  authority GalleryPublicationAuthority @relation(fields: [tenantId, authorityId, masterId, masterVersion, assetId], references: [tenantId, id, masterId, masterVersion, assetId], onDelete: Restrict)
+  subjectId          String
+  action             String
+  previousState      String?
+  resultingState     String
+  resultingVersion   Int
+  provenance         Json
+  createdAt          DateTime
+  authority          GalleryPublicationAuthority @relation(fields: [tenantId, authorityId, masterId, masterVersion, assetId], references: [tenantId, id, masterId, masterVersion, assetId], onDelete: Restrict)
+
   @@id([tenantId, id])
   @@unique([tenantId, operationId])
   @@unique([tenantId, authorityId, resultingVersion])
@@ -241,28 +720,29 @@ model GalleryPublicationAuthorityEvent {
 }
 
 model GalleryCustomerPresentation {
-  tenantId String
-  id String
-  mediaId String
-  masterId String
-  masterVersion Int
-  assetId String
-  state String
-  version Int
-  title String
-  shortLabel String?
-  caption String?
-  accessibilityKind String
-  altText String?
-  role String
-  groupKey String?
-  displayOrder Int
-  locale String
-  createdAt DateTime
-  updatedAt DateTime
-  masterVersionRecord GalleryMasterVersion @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
-  asset GalleryAsset @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
-  events GalleryCustomerPresentationEvent[]
+  tenantId            String
+  id                  String
+  mediaId             String
+  masterId            String
+  masterVersion       Int
+  assetId             String
+  state               String
+  version             Int
+  title               String
+  shortLabel          String?
+  caption             String?
+  accessibilityKind   String
+  altText             String?
+  role                String
+  groupKey            String?
+  displayOrder        Int
+  locale              String
+  createdAt           DateTime
+  updatedAt           DateTime
+  masterVersionRecord GalleryMasterVersion               @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
+  asset               GalleryAsset                       @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+  events              GalleryCustomerPresentationEvent[]
+
   @@id([tenantId, id])
   @@unique([tenantId, mediaId])
   @@unique([tenantId, assetId])
@@ -273,24 +753,25 @@ model GalleryCustomerPresentation {
 }
 
 model GalleryCustomerPresentationEvent {
-  tenantId String
-  id String
-  presentationId String
-  masterId String
-  masterVersion Int
-  assetId String
-  operationId String
+  tenantId           String
+  id                 String
+  presentationId     String
+  masterId           String
+  masterVersion      Int
+  assetId            String
+  operationId        String
   requestFingerprint String
-  subjectId String
-  action String
-  previousState String?
-  resultingState String
-  previousVersion Int?
-  resultingVersion Int
-  metadataSnapshot Json
-  provenance Json
-  createdAt DateTime
-  presentation GalleryCustomerPresentation @relation(fields: [tenantId, presentationId, masterId, masterVersion, assetId], references: [tenantId, id, masterId, masterVersion, assetId], onDelete: Restrict)
+  subjectId          String
+  action             String
+  previousState      String?
+  resultingState     String
+  previousVersion    Int?
+  resultingVersion   Int
+  metadataSnapshot   Json
+  provenance         Json
+  createdAt          DateTime
+  presentation       GalleryCustomerPresentation @relation(fields: [tenantId, presentationId, masterId, masterVersion, assetId], references: [tenantId, id, masterId, masterVersion, assetId], onDelete: Restrict)
+
   @@id([tenantId, id])
   @@unique([tenantId, operationId])
   @@unique([tenantId, presentationId, resultingVersion])
@@ -298,77 +779,79 @@ model GalleryCustomerPresentationEvent {
 }
 
 model GalleryRightsAssessment {
-  tenantId String
-  id String
-  masterId String
-  masterVersion Int
-  assetId String
-  purpose String
-  decision String
-  assessment Json
-  provenance Json
-  createdAt DateTime
+  tenantId            String
+  id                  String
+  masterId            String
+  masterVersion       Int
+  assetId             String
+  purpose             String
+  decision            String
+  assessment          Json
+  provenance          Json
+  createdAt           DateTime
   masterVersionRecord GalleryMasterVersion @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
-  asset GalleryAsset @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+  asset               GalleryAsset         @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+
   @@id([tenantId, id])
   @@index([tenantId, assetId, purpose, createdAt])
   @@index([tenantId, masterId, masterVersion])
 }
 
 model GalleryQualification {
-  tenantId String
-  id String
-  masterId String
-  masterVersion Int
-  assetId String
-  status String
-  coverageKey String
-  qualification Json
-  provenance Json
-  createdAt DateTime
+  tenantId            String
+  id                  String
+  masterId            String
+  masterVersion       Int
+  assetId             String
+  status              String
+  coverageKey         String
+  qualification       Json
+  provenance          Json
+  createdAt           DateTime
   masterVersionRecord GalleryMasterVersion @relation(fields: [tenantId, masterId, masterVersion], references: [tenantId, masterId, version], onDelete: Restrict)
-  asset GalleryAsset @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+  asset               GalleryAsset         @relation(fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+
   @@id([tenantId, id])
   @@index([tenantId, assetId, coverageKey, createdAt])
   @@index([tenantId, masterId, masterVersion])
 }
 
 model GalleryIngestionAttempt {
-  tenantId String
-  id String
-  operationId String
-  requestFingerprint String
-  storageOperationId String?
-  retryOfAttemptId String?
-  state String
-  version Int
-  designId String
-  nationalEditionId String?
-  masterId String
-  masterVersion Int
-  masterVersionRef String
-  derivativeId String?
-  assetId String
-  role String
-  checksum String
-  mimeType String
-  byteSize BigInt
-  storageReference String
-  declaredFilename String?
-  provenance Json
-  validation Json?
-  failureCode String?
-  resultingAssetId String?
-  createdAt DateTime
-  updatedAt DateTime
-  startedAt DateTime?
-  completedAt DateTime?
-  failedAt DateTime?
-  retryOf GalleryIngestionAttempt? @relation("GalleryIngestionRetries", fields: [tenantId, retryOfAttemptId], references: [tenantId, id], onDelete: Restrict)
-  retries GalleryIngestionAttempt[] @relation("GalleryIngestionRetries")
-  storageOperation GalleryStorageOperation? @relation("GalleryStorageIngestion", fields: [tenantId, storageOperationId], references: [tenantId, id], onDelete: Restrict)
-  resultingAsset GalleryAsset? @relation(fields: [tenantId, resultingAssetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
-  binaryValidations GalleryBinaryValidation[]
+  tenantId                             String
+  id                                   String
+  operationId                          String
+  requestFingerprint                   String
+  storageOperationId                   String?
+  retryOfAttemptId                     String?
+  state                                String
+  version                              Int
+  designId                             String
+  nationalEditionId                    String?
+  masterId                             String
+  masterVersion                        Int
+  masterVersionRef                     String
+  derivativeId                         String?
+  assetId                              String
+  role                                 String
+  checksum                             String
+  mimeType                             String
+  byteSize                             BigInt
+  storageReference                     String
+  declaredFilename                     String?
+  provenance                           Json
+  validation                           Json?
+  failureCode                          String?
+  resultingAssetId                     String?
+  createdAt                            DateTime
+  updatedAt                            DateTime
+  startedAt                            DateTime?
+  completedAt                          DateTime?
+  failedAt                             DateTime?
+  retryOf                              GalleryIngestionAttempt?                     @relation("GalleryIngestionRetries", fields: [tenantId, retryOfAttemptId], references: [tenantId, id], onDelete: Restrict)
+  retries                              GalleryIngestionAttempt[]                    @relation("GalleryIngestionRetries")
+  storageOperation                     GalleryStorageOperation?                     @relation("GalleryStorageIngestion", fields: [tenantId, storageOperationId], references: [tenantId, id], onDelete: Restrict)
+  resultingAsset                       GalleryAsset?                                @relation(fields: [tenantId, resultingAssetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict)
+  binaryValidations                    GalleryBinaryValidation[]
   transformationDerivativeRegistration GalleryTransformationDerivativeRegistration?
 
   @@id([tenantId, id])
@@ -379,29 +862,29 @@ model GalleryIngestionAttempt {
 }
 
 model GalleryBinaryValidation {
-  tenantId String
-  id String
-  operationId String
-  requestFingerprint String
-  ingestionAttemptId String
-  validatorVersion String
-  state String
-  version Int
-  maxByteCount BigInt
-  maxProbeBytes Int
-  timeoutMs Int
-  observedChecksum String?
-  observedByteCount BigInt?
-  detectedFormat String?
-  structuralFacts Json?
-  resultEvidence Json?
-  failureCode String?
-  provenance Json
-  createdAt DateTime
-  updatedAt DateTime
-  completedAt DateTime?
-  ingestionAttempt GalleryIngestionAttempt @relation(fields: [tenantId, ingestionAttemptId], references: [tenantId, id], onDelete: Restrict)
-  transformationOperations GalleryTransformationOperation[]
+  tenantId                             String
+  id                                   String
+  operationId                          String
+  requestFingerprint                   String
+  ingestionAttemptId                   String
+  validatorVersion                     String
+  state                                String
+  version                              Int
+  maxByteCount                         BigInt
+  maxProbeBytes                        Int
+  timeoutMs                            Int
+  observedChecksum                     String?
+  observedByteCount                    BigInt?
+  detectedFormat                       String?
+  structuralFacts                      Json?
+  resultEvidence                       Json?
+  failureCode                          String?
+  provenance                           Json
+  createdAt                            DateTime
+  updatedAt                            DateTime
+  completedAt                          DateTime?
+  ingestionAttempt                     GalleryIngestionAttempt                      @relation(fields: [tenantId, ingestionAttemptId], references: [tenantId, id], onDelete: Restrict)
+  transformationOperations             GalleryTransformationOperation[]
   transformationDerivativeRegistration GalleryTransformationDerivativeRegistration?
 
   @@id([tenantId, id])
@@ -425,7 +908,7 @@ model GalleryTransformationOperation {
   provenance         Json
   createdAt          DateTime
   updatedAt          DateTime
-  validation         GalleryBinaryValidation @relation(fields: [tenantId, validationId], references: [tenantId, id], onDelete: Restrict)
+  validation         GalleryBinaryValidation          @relation(fields: [tenantId, validationId], references: [tenantId, id], onDelete: Restrict)
   executions         GalleryTransformationExecution[]
 
   @@id([tenantId, id])
@@ -436,45 +919,45 @@ model GalleryTransformationOperation {
 }
 
 model GalleryTransformationExecution {
-  tenantId           String
-  id                 String
-  operationId        String
-  requestFingerprint String
-  transformationId   String
-  retryOfExecutionId String?
-  state              String
-  version            Int
-  engineKey          String
-  engineVersion      String
-  engineCapabilities Json
-  maxInputBytes      BigInt
-  maxOutputBytes     BigInt
-  maxWidth           Int
-  maxHeight          Int
-  maxPixels          BigInt
-  timeoutMs          Int
-  inputChecksum      String
-  inputByteCount     BigInt
-  outputChecksum     String?
-  outputByteCount    BigInt?
-  outputMimeType     String?
-  outputWidth        Int?
-  outputHeight       Int?
-  resultEvidence     Json?
-  failureCode        String?
-  failureEvidence    Json?
-  uncertaintyEvidence Json?
-  provenance         Json
-  createdAt          DateTime
-  updatedAt          DateTime
-  claimedAt          DateTime
-  claimExpiresAt     DateTime
-  completedAt        DateTime?
-  transformation     GalleryTransformationOperation @relation(fields: [tenantId, transformationId], references: [tenantId, id], onDelete: Restrict)
-  retryOf            GalleryTransformationExecution? @relation("GalleryTransformationExecutionRetries", fields: [tenantId, retryOfExecutionId], references: [tenantId, id], onDelete: Restrict)
-  retries            GalleryTransformationExecution[] @relation("GalleryTransformationExecutionRetries")
-  outputStorageOperations GalleryStorageOperation[] @relation("GalleryTransformationOutputStorage")
-  derivativeRegistration GalleryTransformationDerivativeRegistration?
+  tenantId                String
+  id                      String
+  operationId             String
+  requestFingerprint      String
+  transformationId        String
+  retryOfExecutionId      String?
+  state                   String
+  version                 Int
+  engineKey               String
+  engineVersion           String
+  engineCapabilities      Json
+  maxInputBytes           BigInt
+  maxOutputBytes          BigInt
+  maxWidth                Int
+  maxHeight               Int
+  maxPixels               BigInt
+  timeoutMs               Int
+  inputChecksum           String
+  inputByteCount          BigInt
+  outputChecksum          String?
+  outputByteCount         BigInt?
+  outputMimeType          String?
+  outputWidth             Int?
+  outputHeight            Int?
+  resultEvidence          Json?
+  failureCode             String?
+  failureEvidence         Json?
+  uncertaintyEvidence     Json?
+  provenance              Json
+  createdAt               DateTime
+  updatedAt               DateTime
+  claimedAt               DateTime
+  claimExpiresAt          DateTime
+  completedAt             DateTime?
+  transformation          GalleryTransformationOperation               @relation(fields: [tenantId, transformationId], references: [tenantId, id], onDelete: Restrict)
+  retryOf                 GalleryTransformationExecution?              @relation("GalleryTransformationExecutionRetries", fields: [tenantId, retryOfExecutionId], references: [tenantId, id], onDelete: Restrict)
+  retries                 GalleryTransformationExecution[]             @relation("GalleryTransformationExecutionRetries")
+  outputStorageOperations GalleryStorageOperation[]                    @relation("GalleryTransformationOutputStorage")
+  derivativeRegistration  GalleryTransformationDerivativeRegistration?
 
   @@id([tenantId, id])
   @@unique([tenantId, operationId])
@@ -485,43 +968,43 @@ model GalleryTransformationExecution {
 }
 
 model GalleryStorageOperation {
-  tenantId String
-  id String
-  operationId String
-  requestFingerprint String
-  retryOfOperationId String?
+  tenantId                  String
+  id                        String
+  operationId               String
+  requestFingerprint        String
+  retryOfOperationId        String?
   transformationExecutionId String?
-  adapterKey String
-  state String
-  version Int
-  expectedChecksum String?
-  expectedMimeType String?
-  expectedByteSize BigInt?
-  declaredFilename String?
-  storageReference String?
-  storageReceipt String?
-  observedChecksum String?
-  observedMimeType String?
-  observedByteSize BigInt?
-  provenance Json
-  uncertaintyEvidence Json?
-  verificationEvidence Json?
-  failureCode String?
-  failureEvidence Json?
-  orphanEvidence Json?
-  cleanupEvidence Json?
-  createdAt DateTime
-  updatedAt DateTime
-  uncertainAt DateTime?
-  verifiedAt DateTime?
-  failedAt DateTime?
-  orphanedAt DateTime?
-  cleanupRequestedAt DateTime?
-  retryOf GalleryStorageOperation? @relation("GalleryStorageRetries", fields: [tenantId, retryOfOperationId], references: [tenantId, id], onDelete: Restrict)
-  retries GalleryStorageOperation[] @relation("GalleryStorageRetries")
-  transformationExecution GalleryTransformationExecution? @relation("GalleryTransformationOutputStorage", fields: [tenantId, transformationExecutionId], references: [tenantId, id], onDelete: Restrict)
-  ingestionAttempt GalleryIngestionAttempt? @relation("GalleryStorageIngestion")
-  derivativeRegistration GalleryTransformationDerivativeRegistration?
+  adapterKey                String
+  state                     String
+  version                   Int
+  expectedChecksum          String?
+  expectedMimeType          String?
+  expectedByteSize          BigInt?
+  declaredFilename          String?
+  storageReference          String?
+  storageReceipt            String?
+  observedChecksum          String?
+  observedMimeType          String?
+  observedByteSize          BigInt?
+  provenance                Json
+  uncertaintyEvidence       Json?
+  verificationEvidence      Json?
+  failureCode               String?
+  failureEvidence           Json?
+  orphanEvidence            Json?
+  cleanupEvidence           Json?
+  createdAt                 DateTime
+  updatedAt                 DateTime
+  uncertainAt               DateTime?
+  verifiedAt                DateTime?
+  failedAt                  DateTime?
+  orphanedAt                DateTime?
+  cleanupRequestedAt        DateTime?
+  retryOf                   GalleryStorageOperation?                     @relation("GalleryStorageRetries", fields: [tenantId, retryOfOperationId], references: [tenantId, id], onDelete: Restrict)
+  retries                   GalleryStorageOperation[]                    @relation("GalleryStorageRetries")
+  transformationExecution   GalleryTransformationExecution?              @relation("GalleryTransformationOutputStorage", fields: [tenantId, transformationExecutionId], references: [tenantId, id], onDelete: Restrict)
+  ingestionAttempt          GalleryIngestionAttempt?                     @relation("GalleryStorageIngestion")
+  derivativeRegistration    GalleryTransformationDerivativeRegistration?
 
   @@id([tenantId, id])
   @@unique([tenantId, operationId])
@@ -532,35 +1015,35 @@ model GalleryStorageOperation {
 }
 
 model GalleryTransformationDerivativeRegistration {
-  tenantId String
-  id String
-  operationId String
-  requestFingerprint String
-  sourceAssetId String
+  tenantId                  String
+  id                        String
+  operationId               String
+  requestFingerprint        String
+  sourceAssetId             String
   transformationExecutionId String
-  outputStorageOperationId String
-  outputIngestionAttemptId String
-  outputValidationId String
-  derivativeId String
-  assetId String
-  designId String
-  nationalEditionId String?
-  masterId String
-  masterVersion Int
-  masterVersionRef String
-  outputChecksum String
-  outputMimeType String
-  outputByteSize BigInt
-  outputStorageReference String
-  provenance Json
-  createdAt DateTime
-  sourceAsset GalleryAsset @relation("GalleryTransformationSourceAsset", fields: [tenantId, sourceAssetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, map: "GTDR_source_asset_fkey")
-  outputAsset GalleryAsset @relation("GalleryTransformationOutputAsset", fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, map: "GTDR_output_asset_fkey")
-  transformationExecution GalleryTransformationExecution @relation(fields: [tenantId, transformationExecutionId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_execution_fkey")
-  outputStorageOperation GalleryStorageOperation @relation(fields: [tenantId, outputStorageOperationId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_storage_fkey")
-  outputIngestionAttempt GalleryIngestionAttempt @relation(fields: [tenantId, outputIngestionAttemptId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_ingestion_fkey")
-  outputValidation GalleryBinaryValidation @relation(fields: [tenantId, outputValidationId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_validation_fkey")
-  derivative GalleryDerivative @relation(fields: [tenantId, derivativeId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, map: "GTDR_derivative_fkey")
+  outputStorageOperationId  String
+  outputIngestionAttemptId  String
+  outputValidationId        String
+  derivativeId              String
+  assetId                   String
+  designId                  String
+  nationalEditionId         String?
+  masterId                  String
+  masterVersion             Int
+  masterVersionRef          String
+  outputChecksum            String
+  outputMimeType            String
+  outputByteSize            BigInt
+  outputStorageReference    String
+  provenance                Json
+  createdAt                 DateTime
+  sourceAsset               GalleryAsset                   @relation("GalleryTransformationSourceAsset", fields: [tenantId, sourceAssetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, map: "GTDR_source_asset_fkey")
+  outputAsset               GalleryAsset                   @relation("GalleryTransformationOutputAsset", fields: [tenantId, assetId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, map: "GTDR_output_asset_fkey")
+  transformationExecution   GalleryTransformationExecution @relation(fields: [tenantId, transformationExecutionId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_execution_fkey")
+  outputStorageOperation    GalleryStorageOperation        @relation(fields: [tenantId, outputStorageOperationId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_storage_fkey")
+  outputIngestionAttempt    GalleryIngestionAttempt        @relation(fields: [tenantId, outputIngestionAttemptId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_ingestion_fkey")
+  outputValidation          GalleryBinaryValidation        @relation(fields: [tenantId, outputValidationId], references: [tenantId, id], onDelete: Restrict, map: "GTDR_validation_fkey")
+  derivative                GalleryDerivative              @relation(fields: [tenantId, derivativeId, masterId, masterVersion], references: [tenantId, id, masterId, masterVersion], onDelete: Restrict, map: "GTDR_derivative_fkey")
 
   @@id([tenantId, id])
   @@unique([tenantId, operationId], map: "GTDR_tenant_operation_key")
@@ -658,25 +1141,25 @@ model CommerceOperation {
 }
 
 model CommerceEvent {
-  tenantId       String
-  id             String   @id
-  orderId        String?
-  operationId    String?
-  eventType      String
-  eventVersion   Int
-  sourceModule   String
-  resourceType   String
-  resourceId     String
-  correlationId  String
-  causationId    String?
-  severity       String
-  classification String
-  sequence       Int
-  occurredAt     DateTime
-  provenance     Json
-  metadata       Json
+  tenantId             String
+  id                   String   @id
+  orderId              String?
+  operationId          String?
+  eventType            String
+  eventVersion         Int
+  sourceModule         String
+  resourceType         String
+  resourceId           String
+  correlationId        String
+  causationId          String?
+  severity             String
+  classification       String
+  sequence             Int
+  occurredAt           DateTime
+  provenance           Json
+  metadata             Json
   restrictedContextRef String?
-  payload        Json?
+  payload              Json?
 
   @@unique([operationId, id])
   @@index([tenantId, orderId, occurredAt])
@@ -684,32 +1167,32 @@ model CommerceEvent {
 }
 
 model PlatformModuleHealth {
-  id                       String   @id
-  scopeKey                 String
-  tenantId                 String?
-  moduleId                 String
-  canonicalModuleId        String?
-  capabilityId             String   @default("module.runtime")
-  state                    String
-  operationalState         String   @default("ENABLED")
-  reasonCode               String?
-  initiatedBy              String
-  changedAt                DateTime
-  evidenceReference        String?
-  evidenceObservedAt       DateTime?
-  evidenceFreshUntil       DateTime?
-  implementationReference String?
-  requiredDependenciesHealthy Boolean?
+  id                            String    @id
+  scopeKey                      String
+  tenantId                      String?
+  moduleId                      String
+  canonicalModuleId             String?
+  capabilityId                  String    @default("module.runtime")
+  state                         String
+  operationalState              String    @default("ENABLED")
+  reasonCode                    String?
+  initiatedBy                   String
+  changedAt                     DateTime
+  evidenceReference             String?
+  evidenceObservedAt            DateTime?
+  evidenceFreshUntil            DateTime?
+  implementationReference       String?
+  requiredDependenciesHealthy   Boolean?
   dependencyAssessmentReference String?
-  dependenciesAssessedAt  DateTime?
-  decisionActorReference  String?
-  decisionServiceReference String?
-  recoveryOutcome          String?
-  recoveryValidatedAt      DateTime?
-  recoveryValidatorRef     String?
-  version                  Int
-  createdAt                DateTime
-  updatedAt                DateTime
+  dependenciesAssessedAt        DateTime?
+  decisionActorReference        String?
+  decisionServiceReference      String?
+  recoveryOutcome               String?
+  recoveryValidatedAt           DateTime?
+  recoveryValidatorRef          String?
+  version                       Int
+  createdAt                     DateTime
+  updatedAt                     DateTime
 
   @@unique([scopeKey, canonicalModuleId, capabilityId])
   @@index([scopeKey, moduleId, capabilityId])
@@ -742,7 +1225,7 @@ model PlatformOpsEvent {
   tenantId             String?
   severity             String
   eventType            String
-  caseState             String?
+  caseState            String?
   restrictedContextRef String?
   envelope             Json
   createdAt            DateTime
@@ -753,7 +1236,7 @@ model PlatformOpsEvent {
 }
 
 model PlatformHealthEpisode {
-  id                    String   @id
+  id                    String                       @id
   scopeKey              String
   tenantId              String?
   canonicalModuleId     String
@@ -764,7 +1247,7 @@ model PlatformHealthEpisode {
   latestCasVersion      Int
   latestEventOccurredAt DateTime
   restoredByEventId     String?
-  caseSourceEventId     String?  @unique
+  caseSourceEventId     String?                      @unique
   caseSourceModule      String?
   openedAt              DateTime
   restoredAt            DateTime?
@@ -777,19 +1260,19 @@ model PlatformHealthEpisode {
 }
 
 model PlatformHealthEventReceipt {
-  id                    String                @id
-  sourceEventId         String                @unique
-  sourceModule          String
-  scopeKey              String
-  tenantId              String?
-  canonicalModuleId     String
-  capabilityId          String
-  resultingCasVersion   Int
-  eventOccurredAt       DateTime
-  effect                String
-  episodeId             String?
-  consumedAt            DateTime
-  episode               PlatformHealthEpisode? @relation(fields: [episodeId], references: [id], onDelete: Restrict)
+  id                  String                 @id
+  sourceEventId       String                 @unique
+  sourceModule        String
+  scopeKey            String
+  tenantId            String?
+  canonicalModuleId   String
+  capabilityId        String
+  resultingCasVersion Int
+  eventOccurredAt     DateTime
+  effect              String
+  episodeId           String?
+  consumedAt          DateTime
+  episode             PlatformHealthEpisode? @relation(fields: [episodeId], references: [id], onDelete: Restrict)
 
   @@index([scopeKey, canonicalModuleId, capabilityId, resultingCasVersion])
   @@index([tenantId, sourceModule, eventOccurredAt])

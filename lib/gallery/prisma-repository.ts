@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference, EditorAssetIdentity, EditorAssetQualification, EditorAssetRightsAssessment } from "../domain/editor-assets.ts";
 import { decodePersistedRightsAssessment, nrdcRightsAssessmentIsValid } from "../domain/rights.ts";
 import {
@@ -41,8 +42,6 @@ class TransitionFailure extends Error {
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference) && validId(value.authorityReference) && validDate(value.recordedAt);
 const json = (value: unknown): Prisma.InputJsonValue =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 const success = <T>(value: T): GalleryResult<T> => Object.freeze({ ok: true, value });
@@ -133,7 +132,7 @@ export async function registerGalleryAsset(
 ): Promise<GalleryResult<GalleryAssetRecord>> {
   if (!permitted(access)) return failure("FORBIDDEN");
   if (!scoped(access, record.tenantId)) return failure("FORBIDDEN");
-  if (!galleryAssetRecordIsStructurallyValid(record) || !validEvidence(record.provenance)
+  if (!galleryAssetRecordIsStructurallyValid(record) || !authorityEvidenceFieldsAreValid(record.provenance)
     || !validDate(record.createdAt)) return failure("INVALID_STATE");
   try {
     const version = await client.galleryMasterVersion.findUnique({
@@ -237,7 +236,7 @@ export class PrismaGalleryRepository implements GalleryRepository {
     if (!permitted(access)) return failure("FORBIDDEN");
     if (!scoped(access, record.tenantId)) return failure("FORBIDDEN");
     if (!validId(record.masterId) || !validId(record.versionRef)
-      || !validEvidence(record.provenance) || !validDate(record.createdAt)
+      || !authorityEvidenceFieldsAreValid(record.provenance) || !validDate(record.createdAt)
       || expectedVersion < 0 || record.version !== expectedVersion + 1 || record.lifecycle !== "ACTIVE") {
       return failure("INVALID_STATE");
     }
@@ -382,7 +381,7 @@ export class PrismaGalleryRepository implements GalleryRepository {
     if (!permitted(access)) return failure("FORBIDDEN");
     if (!scoped(access, record.tenantId)) return failure("FORBIDDEN");
     if (![record.derivativeId, record.masterId].every(validId) || record.masterVersion < 1
-      || !validEvidence(record.provenance) || !validDate(record.createdAt)) return failure("INVALID_STATE");
+      || !authorityEvidenceFieldsAreValid(record.provenance) || !validDate(record.createdAt)) return failure("INVALID_STATE");
     try {
       const row = await this.client.galleryDerivative.create({
         data: {
@@ -466,7 +465,7 @@ export class PrismaGalleryRepository implements GalleryRepository {
     if (!nrdcRightsAssessmentIsValid(value) || value.tenantId !== access.tenantId || !validId(record.assessmentId)
       || !validId(record.masterId) || record.masterVersion < 1
       || !["EDITOR_REUSE", "CUSTOMER_PRESENTATION"].includes(value.purpose)
-      || !value.provenance || !validEvidence(value.provenance) || !validDate(record.createdAt)
+      || !value.provenance || !authorityEvidenceFieldsAreValid(value.provenance) || !validDate(record.createdAt)
       || !Array.isArray(value.requiredConsentPurposes) || !Array.isArray(value.consent)
       || value.consent.some((item) => !item || typeof item !== "object"
         || !validDate(item.decidedAt) || !validId(item.policyVersion)
@@ -556,7 +555,7 @@ export class PrismaGalleryRepository implements GalleryRepository {
     if (value.tenantId !== access.tenantId || !validId(record.qualificationId)
       || !validId(record.masterId) || record.masterVersion < 1
       || !["QUALIFIED", "INCOMPATIBLE", "REVIEW_REQUIRED", "UNKNOWN", "SUPERSEDED"].includes(value.status)
-      || !validProduct(value.product) || !value.provenance || !validEvidence(value.provenance)
+      || !validProduct(value.product) || !value.provenance || !authorityEvidenceFieldsAreValid(value.provenance)
       || !validDate(record.createdAt) || record.coverageKey !== expectedCoverage) {
       return failure("INVALID_STATE");
     }
@@ -801,7 +800,7 @@ const validPresentationRequest = (request: GalleryCustomerPresentationRequest): 
   && Number.isSafeInteger(request.expectedVersion) && request.expectedVersion >= 0
   && ["ESTABLISH", "UPDATE_METADATA", "MARK_READY", "RETIRE"].includes(request.action)
   && validPresentationMetadata(request.metadata)
-  && validEvidence(request.provenance) && validDate(request.createdAt)
+  && authorityEvidenceFieldsAreValid(request.provenance) && validDate(request.createdAt)
   && (request.action !== "ESTABLISH" || request.expectedVersion === 0);
 const presentationFingerprint = (
   tenantId: string,

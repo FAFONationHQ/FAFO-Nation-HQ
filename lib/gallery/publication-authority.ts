@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import type { GalleryAccess } from "./repository.ts";
 
@@ -81,8 +82,6 @@ type EventRow = Awaited<ReturnType<Client["galleryPublicationAuthorityEvent"]["f
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference) && validId(value.authorityReference) && validDate(value.recordedAt);
 const permitted = (access: GalleryAccess): boolean =>
   validId(access.tenantId)
   && validId(access.authorization.subjectId)
@@ -97,7 +96,7 @@ const validRequest = (request: GalleryPublicationAuthorityRequest): boolean =>
   && Number.isSafeInteger(request.masterVersion) && request.masterVersion > 0
   && Number.isSafeInteger(request.expectedVersion) && request.expectedVersion >= 0
   && (request.action === "ESTABLISH" || request.action === "PUBLISH" || request.action === "WITHDRAW")
-  && validEvidence(request.provenance) && validDate(request.createdAt)
+  && authorityEvidenceFieldsAreValid(request.provenance) && validDate(request.createdAt)
   && (request.action !== "ESTABLISH" || request.expectedVersion === 0);
 
 const fingerprint = (tenantId: string, subjectId: string, request: GalleryPublicationAuthorityRequest): string =>

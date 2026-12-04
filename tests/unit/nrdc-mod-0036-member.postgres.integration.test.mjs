@@ -18,6 +18,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await prisma.tenantMembership.deleteMany({ where: { memberId: { in: ids } } });
   await prisma.user.deleteMany({ where: { id: { in: ids } } });
   await prisma.$disconnect();
 });
@@ -50,7 +51,8 @@ test("role, contact fields, and Member ACTIVE create zero downstream authority",
   const decision = memberAuthority({ ...row, permissions: ["system.administer"], tenantId: "tenant-a", membership: true, galleryAccess: true });
   assert.deepEqual(decision, { satisfied: true, memberId: ids[0] });
   assert.equal("permissions" in decision, false);
-  const forbiddenTables = await prisma.$queryRawUnsafe("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND lower(table_name) IN ('tenantmembership','tenantroleassignment')");
+  assert.equal(await prisma.tenantMembership.count({ where: { memberId: { in: ids } } }), 0, "Member persistence must not create TenantMembership rows");
+  const forbiddenTables = await prisma.$queryRawUnsafe("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND lower(table_name) = 'tenantroleassignment'");
   assert.deepEqual(forbiddenTables, []);
   assert.deepEqual(Object.getOwnPropertyNames(PrismaMemberRepository.prototype).sort(), ["changeStatus", "constructor", "provision", "read"]);
 });

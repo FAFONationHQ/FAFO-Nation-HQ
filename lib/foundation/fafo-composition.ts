@@ -5,6 +5,7 @@ import {
 } from "./modules";
 import { catalogReadModelManifest } from "./catalog-composition";
 import { customizationManifests } from "./customization-composition";
+import { productTruthManifests } from "./product-truth-composition";
 
 export const controlPlaneManifest = defineCanonicalModuleManifest({
   schemaVersion: 1,
@@ -427,6 +428,41 @@ export const authenticationIdentityManifest = defineCanonicalModuleManifest({
   roadmap: { classification: "V1", status: "FOUNDATION" },
 });
 
+export const tenantMembershipManifest = defineCanonicalModuleManifest({
+  schemaVersion: 1,
+  id: "NRDC-MOD-0043",
+  aliases: ["canonical-tenant-membership"],
+  name: "Canonical TenantMembership Authority",
+  version: "1.0.0",
+  lifecycle: "SUPPORTED",
+  scope: "TENANT",
+  owner: { organization: "NRDC", package: "foundation", source: "lib/foundation/tenant-membership.ts" },
+  justificationRef: "owner-approved:nrdc-mod-0043-canonical-tenant-membership-authority",
+  capabilities: ["tenant-membership.provision", "tenant-membership.read", "tenant-membership.lifecycle"],
+  implementation: { type: "FOUNDATION", providerBinding: { kind: "PROVIDER_NEUTRAL" } },
+  dependencies: [
+    { moduleId: "NRDC-MOD-0036", classification: "REQUIRED", capabilities: ["member.identity"], rationale: "Every TenantMembership references one canonical HUMAN Member identity." },
+    { moduleId: "NRDC-MOD-0041", classification: "REQUIRED", capabilities: ["platform.tenant-persistence"], rationale: "Every TenantMembership references one canonical durable Tenant identity." },
+  ],
+  compatibility: { platform: ">=1.0.0 <2.0.0", modules: { "NRDC-MOD-0036": ">=1.0.0 <2.0.0", "NRDC-MOD-0041": ">=1.0.0 <2.0.0" } },
+  configurationRequirements: [],
+  healthContract: { applicability: "NOT_APPLICABLE", justification: "Durable exact membership and lifecycle evaluation are deterministic; downstream role and permission evaluation are outside this module." },
+  failureContract: { modes: ["FAIL_CLOSED", "ISOLATE"], blastRadius: "one exact Member and Tenant relationship" },
+  degradedModeContract: { mode: "NONE", reason: "Missing, malformed, or suspended membership authority cannot be weakened." },
+  isolationContract: "Membership establishes only the exact Member/Tenant relationship and grants no role, permission, trusted context, GalleryAccess, or Editor authorization.",
+  replacementContract: "A replacement must preserve opaque membership identity, exact pair uniqueness, lifecycle evidence, and restrictive canonical references.",
+  continuityContract: { classification: "STATE_RECONCILIATION_REQUIRED", strategy: "Preserve durable membership identity and lifecycle provenance in PostgreSQL." },
+  recoveryContract: "Restore durable membership persistence and re-evaluate the exact membership; no downstream authority is inferred.",
+  requalificationContract: "Verify exact Member and Tenant references, supported lifecycle, and truthful provenance before accepting membership authority.",
+  reentryContract: "An explicitly reactivated TenantMembership may satisfy only the membership stage of a later trust decision.",
+  securityBoundary: "Server-side TenantMembership persistence only; roles, permissions, trusted request context, GalleryAccess, and Editor authorization are outside authority.",
+  dataAuthority: "Canonical durable Member/Tenant relationship, ACTIVE or SUSPENDED lifecycle, and bounded provisioning/suspension provenance.",
+  persistenceAuthority: "TenantMembership rows only; User and Tenant remain predecessor authorities, and no role, permission, authentication, or trusted context is persisted.",
+  observabilityContract: "Expose exact membership identity and lifecycle outcome without profile, provider, role, permission, or Tenant-private data.",
+  evidenceContract: "Schema constraints, repository tests, deterministic authority tests, and PostgreSQL migration evidence.",
+  customerImpact: "TRANSACTION_BLOCKED",
+  roadmap: { classification: "V1", status: "FOUNDATION" },
+});
 export const controlPlaneCanonicalRegistry = defineCanonicalModuleRegistry(
   [
     controlPlaneManifest,
@@ -436,9 +472,11 @@ export const controlPlaneCanonicalRegistry = defineCanonicalModuleRegistry(
     tenantPersistenceManifest,
     memberIdentityManifest,
     authenticationIdentityManifest,
+    tenantMembershipManifest,
     controlPlaneAuthorizationManifest,
     catalogReadModelManifest,
     ...customizationManifests,
+    ...productTruthManifests,
     paymentOrchestrationManifest,
     stripeProviderManifest,
     paypalProviderManifest,

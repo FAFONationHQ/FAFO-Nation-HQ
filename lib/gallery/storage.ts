@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import type { GalleryAccess } from "./repository.ts";
 
@@ -150,10 +151,6 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CHECKSUM = /^[a-z0-9]+:[0-9a-f]+$/i;
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference)
-  && validId(value.authorityReference)
-  && validDate(value.recordedAt);
 const permitted = (access: GalleryAccess): boolean =>
   validId(access.tenantId)
   && validId(access.authorization.subjectId)
@@ -188,10 +185,10 @@ const validReceipt = (value: GalleryStorageReceipt): boolean =>
   && value.mimeType.includes("/")
   && value.byteSize > BigInt(0)
   && validDate(value.verifiedAt)
-  && validEvidence(value.evidence);
+  && authorityEvidenceFieldsAreValid(value.evidence);
 
 const validIncident = (value: GalleryStorageIncident): boolean =>
-  validId(value.code) && validEvidence(value.evidence);
+  validId(value.code) && authorityEvidenceFieldsAreValid(value.evidence);
 
 const validTransitionRequest = (
   storageOperationId: string,
@@ -297,7 +294,7 @@ export class PrismaGalleryStorageRepository {
       || (input.retryOfStorageOperationId !== undefined && !validId(input.retryOfStorageOperationId))
       || (input.transformationExecutionId !== undefined && !validId(input.transformationExecutionId))
       || !validExpected(input.expected)
-      || !validEvidence(input.provenance)
+      || !authorityEvidenceFieldsAreValid(input.provenance)
       || !validDate(input.createdAt)
       || (input.declaredFilename !== undefined
         && (input.declaredFilename.length < 1 || input.declaredFilename.length > 255))) {
@@ -524,7 +521,7 @@ export class PrismaGalleryStorageRepository {
     if (!permitted(access)) return failure("FORBIDDEN");
     if (!validTransitionRequest(storageOperationId, expectedVersion, orphanedAt)
       || !validId(object.storageReference) || !validId(object.storageReceipt)
-      || !validEvidence(evidence)) return failure("INVALID_REQUEST");
+      || !authorityEvidenceFieldsAreValid(evidence)) return failure("INVALID_REQUEST");
     return await this.transition(access, storageOperationId, expectedVersion, ["UNCERTAIN"], {
       state: "ORPHANED",
       version: { increment: 1 },
@@ -545,7 +542,7 @@ export class PrismaGalleryStorageRepository {
   ): Promise<GalleryStorageResult<GalleryStorageOperation>> {
     if (!permitted(access)) return failure("FORBIDDEN");
     if (!validTransitionRequest(storageOperationId, expectedVersion, requestedAt)
-      || !validEvidence(evidence)) return failure("INVALID_REQUEST");
+      || !authorityEvidenceFieldsAreValid(evidence)) return failure("INVALID_REQUEST");
     return await this.transition(access, storageOperationId, expectedVersion, ["ORPHANED"], {
       state: "CLEANUP_PENDING",
       version: { increment: 1 },

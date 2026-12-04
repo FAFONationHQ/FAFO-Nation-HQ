@@ -15,16 +15,16 @@ const rejects = (registry, code) => assert.throws(
   (error) => error instanceof ArchitectureRequirementRegistryError && error.code === code,
 );
 
-test("the authoritative customization register contains contiguous unique IDs 0001 through 0032", () => {
+test("the authoritative customization register contains contiguous unique IDs 0001 through 0033", () => {
   const ids = customizationRequirementRegistry.requirements.map(({ requirementId }) => requirementId);
-  assert.equal(ids.length, 32);
-  assert.equal(new Set(ids).size, 32);
-  assert.deepEqual(ids, Array.from({ length: 32 }, (_, index) =>
+  assert.equal(ids.length, 33);
+  assert.equal(new Set(ids).size, 33);
+  assert.deepEqual(ids, Array.from({ length: 33 }, (_, index) =>
     `NRDC-REQ-CUST-${(index + 1).toString().padStart(4, "0")}`));
 });
 
 test("MOD-0036 Member authority is explicit, owner-approved, and separated from downstream trust", () => {
-  const requirement = customizationRequirementRegistry.requirements.at(-2);
+  const requirement = customizationRequirementRegistry.requirements.at(-3);
   assert.equal(requirement.requirementId, "NRDC-REQ-CUST-0031");
   assert.equal(requirement.lifecycle, "ACTIVE");
   assert.equal(requirement.revisions[0].approvalReference, "owner-approved:nrdc-mod-0036-canonical-member-identity-authority");
@@ -33,7 +33,7 @@ test("MOD-0036 Member authority is explicit, owner-approved, and separated from 
 });
 
 test("MOD-0042 provider identity mapping is owner-approved and grants no downstream authority", () => {
-  const requirement = customizationRequirementRegistry.requirements.at(-1);
+  const requirement = customizationRequirementRegistry.requirements.at(-2);
   assert.equal(requirement.requirementId, "NRDC-REQ-CUST-0032");
   assert.equal(requirement.lifecycle, "ACTIVE");
   assert.equal(requirement.revisions[0].approvalReference, "owner-approved:nrdc-mod-0042-provider-neutral-authentication-identity-authority");
@@ -42,6 +42,16 @@ test("MOD-0042 provider identity mapping is owner-approved and grants no downstr
   assert.match(requirement.revisions[0].normativeStatement, /grant no Tenant, membership, role, permission, trusted-context, GalleryAccess/);
 });
 
+test("MOD-0043 TenantMembership authority is owner-approved and separated from downstream trust", () => {
+  const requirement = customizationRequirementRegistry.requirements.find(
+    ({ requirementId }) => requirementId === "NRDC-REQ-CUST-0033",
+  );
+  assert.ok(requirement);
+  assert.equal(requirement.lifecycle, "ACTIVE");
+  assert.equal(requirement.revisions[0].approvalReference, "owner-approved:nrdc-mod-0043-canonical-tenant-membership-authority");
+  assert.match(requirement.revisions[0].normativeStatement, /exact canonical memberId and tenantId pair/);
+  assert.match(requirement.revisions[0].normativeStatement, /roles, permissions, trusted context, GalleryAccess, and Editor authorization remain separate authorities/);
+});
 test("all active requirements carry owner authority, complete provenance, and bounded GM-001 references", () => {
   for (const requirement of customizationRequirementRegistry.requirements) {
     assert.equal(requirement.lifecycle, "ACTIVE");

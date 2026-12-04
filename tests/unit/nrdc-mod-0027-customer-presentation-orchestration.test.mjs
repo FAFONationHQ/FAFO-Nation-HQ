@@ -11,20 +11,31 @@ const consent = [{ purpose: "CUSTOM_SHOP_GALLERY", status: "GRANTED", decidedAt:
 const rights = (purpose = "CUSTOMER_PRESENTATION", decision = "ALLOW", decisions = consent) => ({ contractVersion: "NRDC-RIGHTS-1", tenantId: access.tenantId, identity, purpose, usageDecision: decision, restrictionCodes: [], requiredConsentPurposes: ["CUSTOM_SHOP_GALLERY"], consent: decisions, provenance: evidence, decisionReasons: [], decisionAuthorityReference: "authority-a", decisionVersion: 1 });
 const qualification = (status = "QUALIFIED", overrides = {}) => ({ tenantId: access.tenantId, identity, product, status, provenance: evidence, ...overrides });
 const presentation = (state = "READY", overrides = {}) => ({ tenantId: access.tenantId, presentationId: "presentation-a", mediaId: "media-a", masterId: "master-a", masterVersion: 1, assetId: "asset-a", state, version: 2, title: "Customer title", accessibilityKind: "INFORMATIVE", altText: "A product-bound presentation.", role: "PRIMARY", displayOrder: 0, locale: "en-CA", createdAt: evidence.recordedAt, updatedAt: evidence.recordedAt, ...overrides });
+const lineage = () => ({ design: { designId: "design-a" }, master: { masterId: "master-a", nationalEditionId: "edition-a" }, version: { version: 1, versionRef: "master-a-v1", lifecycle: "ACTIVE" }, asset: { tenantId: access.tenantId, identity, role: "PRESENTATION_ASSET", provenance: evidence } });
+const eligibilityDecision = () => ({ status: "ELIGIBLE", eligible: true, reasons: [] });
+const publicationResult = (state, provenance = evidence) => state === "NOT_PUBLISHED"
+  ? { established: false, state, history: [] }
+  : {
+      established: true,
+      state,
+      authority: { tenantId: access.tenantId, authorityId: "publication-a", masterId: "master-a", masterVersion: 1, assetId: "asset-a", state, version: 1 },
+      history: [{ tenantId: access.tenantId, eventId: "publication-event-a", authorityId: "publication-a", masterId: "master-a", masterVersion: 1, assetId: "asset-a", operationId: "publication-operation-a", requestFingerprint: "fingerprint-a", subjectId: "operator-a", action: state === "PUBLISHED" ? "PUBLISH" : "WITHDRAW", resultingState: state, resultingVersion: 1, provenance, createdAt: evidence.recordedAt }],
+    };
+const expectedSuccessfulDependencyCalls = ["lineage", "rights:CUSTOMER_PRESENTATION", "qualification", "eligibility:CUSTOMER_PRESENTATION", "publication", "presentation:asset-a:master-a:1", "lineage"];
 
 function harness(options = {}) {
   const calls = [];
   const qualificationValue = options.qualification === undefined ? qualification() : options.qualification;
   const rightsValue = options.rights === undefined ? rights() : options.rights;
-  const lineage = { design: { designId: "design-a" }, master: { masterId: "master-a", nationalEditionId: "edition-a" }, version: { version: 1, versionRef: "master-a-v1", lifecycle: "ACTIVE" }, asset: { tenantId: access.tenantId, identity, role: "PRESENTATION_ASSET", provenance: evidence } };
+  const lineageValue = lineage();
   const dependencies = {
     gallery: {
-      async getAssetLineage(given) { calls.push("lineage"); return options.lineageFailure ?? (given.tenantId === access.tenantId ? { ok: true, value: lineage } : { ok: false, code: "NOT_FOUND" }); },
+      async getAssetLineage(given) { calls.push("lineage"); return options.lineageFailure ?? (given.tenantId === access.tenantId ? { ok: true, value: lineageValue } : { ok: false, code: "NOT_FOUND" }); },
       async listRightsAssessments(_a, _id, purpose) { calls.push(`rights:${purpose}`); return { ok: true, value: rightsValue ? [{ assessmentId: "rights-a", value: rightsValue }] : [] }; },
       async listQualifications() { calls.push("qualification"); return { ok: true, value: qualificationValue ? [{ qualificationId: "qualification-a", coverageKey: options.coverageKey ?? galleryQualificationCoverageKey(qualificationValue.identity, qualificationValue.product), value: qualificationValue }] : [] }; },
     },
-    eligibility: { async evaluateForPurpose(_a, request) { calls.push(`eligibility:${request.purpose}`); const decision = options.eligibility ?? { status: "ELIGIBLE", eligible: true, reasons: [] }; return { ok: true, value: { purpose: request.purpose, identity, product, decision, evidence: { tenantId: access.tenantId } } }; } },
-    publication: { async read() { calls.push("publication"); const state = options.publication ?? "PUBLISHED"; return { ok: true, value: state === "NOT_PUBLISHED" ? { established: false, state, history: [] } : { established: true, state, authority: { tenantId: access.tenantId, masterId: "master-a", masterVersion: 1, assetId: "asset-a", state }, history: [] } }; } },
+    eligibility: { async evaluateForPurpose(_a, request) { calls.push(`eligibility:${request.purpose}`); const decision = options.eligibility ?? eligibilityDecision(); return { ok: true, value: { purpose: request.purpose, identity, product, decision, evidence: { tenantId: access.tenantId } } }; } },
+    publication: { async read() { calls.push("publication"); const state = options.publication ?? "PUBLISHED"; return { ok: true, value: publicationResult(state, options.publicationEvidence) }; } },
     presentations: { async readByExactLineage(_a, exact) { calls.push(`presentation:${exact.assetId}:${exact.masterId}:${exact.masterVersion}`); return options.presentation === null ? { ok: false, code: "NOT_FOUND" } : { ok: true, value: { presentation: options.presentation ?? presentation(), history: [] } }; } },
   };
   return { service: new ProductBoundCustomerPresentationOrchestrationService(dependencies), calls };
@@ -35,7 +46,7 @@ test("product-bound orchestration returns the existing deterministic customer-sa
   const first = await h.service.project(input); const second = await h.service.project(input);
   assert.equal(first.ok, true); assert.deepEqual(first, second); assert.deepEqual(input, before);
   assert.deepEqual(Object.keys(first.value).sort(), ["accessibilityKind","altText","displayOrder","lineage","locale","mediaId","presentationId","presentationVersion","role","title"]);
-  assert.deepEqual(h.calls.slice(0, 7), ["lineage","rights:CUSTOMER_PRESENTATION","qualification","eligibility:CUSTOMER_PRESENTATION","publication","presentation:asset-a:master-a:1","lineage"]);
+  assert.deepEqual(h.calls.slice(0, 7), expectedSuccessfulDependencyCalls);
 });
 
 test("qualification is internally mandatory and every non-qualified or mismatched case blocks", async () => {
@@ -63,6 +74,17 @@ test("publication, presentation lifecycle, and accessibility stay independent pr
   assert.deepEqual(await harness({ presentation: presentation("DRAFT") }).service.project({ access, assetId: identity.assetId, product }), { ok: false, code: "PRESENTATION_NOT_READY" });
   assert.deepEqual(await harness({ presentation: presentation("RETIRED") }).service.project({ access, assetId: identity.assetId, product }), { ok: false, code: "PRESENTATION_RETIRED" });
   assert.deepEqual(await harness({ presentation: presentation("READY", { altText: " " }) }).service.project({ access, assetId: identity.assetId, product }), { ok: false, code: "ACCESSIBILITY_INVALID" });
+});
+
+test("historical Publication provenance must govern the current aggregate before presentation", async () => {
+  const malformed = { ...evidence, authorityReference: 123 };
+  const h = harness({ publicationEvidence: malformed });
+  assert.deepEqual(
+    await h.service.project({ access, assetId: identity.assetId, product }),
+    { ok: false, code: "NOT_PUBLISHED" },
+  );
+  assert.deepEqual(h.calls, ["lineage", "rights:CUSTOMER_PRESENTATION", "qualification", "eligibility:CUSTOMER_PRESENTATION", "publication"]);
+  assert.deepEqual(malformed, { ...evidence, authorityReference: 123 });
 });
 
 test("lineage-first failures preserve authorization and foreign-tenant concealment", async () => {

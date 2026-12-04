@@ -1,4 +1,5 @@
 import { sameRightsIdentity } from "../domain/rights.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { EditorProductBinding } from "../domain/editor.ts";
 import {
   projectCustomerPresentation,
@@ -82,6 +83,21 @@ export class ProductBoundCustomerPresentationOrchestrationService {
 
     const publicationResult = await this.dependencies.publication.read(access, assetId);
     if (!publicationResult.ok) return publicationResult;
+    if (publicationResult.value.established) {
+      const { authority, history } = publicationResult.value;
+      const governingEvent = history.at(-1);
+      const authoritativePublication = governingEvent
+        && governingEvent.tenantId === authority.tenantId
+        && governingEvent.authorityId === authority.authorityId
+        && governingEvent.masterId === authority.masterId
+        && governingEvent.masterVersion === authority.masterVersion
+        && governingEvent.assetId === authority.assetId
+        && governingEvent.action === "PUBLISH"
+        && governingEvent.resultingState === authority.state
+        && governingEvent.resultingVersion === authority.version
+        && authorityEvidenceFieldsAreValid(governingEvent.provenance);
+      if (!authoritativePublication) return Object.freeze({ ok: false, code: "NOT_PUBLISHED" });
+    }
     const publication: CustomerPresentationPublication = publicationResult.value.established
       ? Object.freeze({
         tenantId: publicationResult.value.authority.tenantId,

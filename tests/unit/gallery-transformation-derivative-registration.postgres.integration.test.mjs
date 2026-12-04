@@ -272,7 +272,7 @@ beforeAll(async () => {
   assert.equal(identity[0].database, expectedDatabase);
   assert.equal(identity[0].user, expectedDatabaseUser);
   const migrations = await prisma.$queryRawUnsafe('SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL');
-  assert.equal(migrations.length, 30 );
+  assert.equal(migrations.length, 36 );
   assert.equal(migrations.some((row) => row.migration_name === "20260908006000_gallery_transformation_derivative_registration"), true);
   const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.dependencies.sharp, "0.35.3");

@@ -13,12 +13,34 @@ import {
   defineCanonicalModuleRegistry,
 } from "../../lib/foundation/modules.ts";
 
+const catalogModuleId = "NRDC-MOD-0010";
+const catalogModuleAlias = "catalog";
+const catalogCapabilityId = "catalog.read";
+const expectedProtectedActions = [
+  "enable", "disable", "transition", "quarantine", "recovery.initiate", "requalify", "reenter",
+];
+const prohibitedCapabilities = [
+  "create", "update", "delete", "mutate", "write", "pricing", "rights",
+  "qualification", "production", "publication", "inventory", "provider",
+  "order", "commerce", "admin",
+];
+const customBuildCatalogDependency = () => ({
+  moduleId: catalogModuleId,
+  classification: "REQUIRED",
+  capabilities: [catalogCapabilityId],
+  rationale: "Resolve the exact published product and its Custom Build capability availability.",
+});
+const authorizedRegisteredModuleIds = Array.from(
+  { length: 26 - 13 + 1 },
+  (_, index) => `NRDC-MOD-${String(index + 13).padStart(4, "0")}`,
+);
+
 const catalogTarget = (overrides = {}) => ({
   action: "requalify",
   actorKind: "HUMAN",
   scope: "GLOBAL",
-  canonicalModuleId: "NRDC-MOD-0010",
-  capabilityId: "catalog.read",
+  canonicalModuleId: catalogModuleId,
+  capabilityId: catalogCapabilityId,
   ...overrides,
 });
 
@@ -29,12 +51,18 @@ const catalogAuthority = (overrides = {}) => defineControlPlaneAuthoritySubject(
   ...overrides,
 });
 
+function assertCatalogRegistryResolution() {
+  assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, catalogModuleId), catalogModuleId);
+  assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, catalogModuleAlias), catalogModuleId);
+  assert.equal(controlPlaneCanonicalRegistry.manifests.get(catalogModuleId), catalogReadModelManifest);
+}
+
 test("MOD-0010 has the exact canonical read-model identity and lifecycle", () => {
-  assert.equal(catalogReadModelManifest.id, "NRDC-MOD-0010");
-  assert.deepEqual(catalogReadModelManifest.aliases, ["catalog"]);
+  assert.equal(catalogReadModelManifest.id, catalogModuleId);
+  assert.deepEqual(catalogReadModelManifest.aliases, [catalogModuleAlias]);
   assert.equal(catalogReadModelManifest.name, "Catalog Read Model");
   assert.equal(catalogReadModelManifest.owner.organization, "NRDC");
-  assert.deepEqual(catalogReadModelManifest.capabilities, ["catalog.read"]);
+  assert.deepEqual(catalogReadModelManifest.capabilities, [catalogCapabilityId]);
   assert.equal(catalogReadModelManifest.implementation.type, "READ_MODEL");
   assert.equal(
     catalogReadModelManifest.implementation.providerBinding.kind,
@@ -49,16 +77,14 @@ test("MOD-0010 has the exact canonical read-model identity and lifecycle", () =>
 });
 
 test("ID and alias resolve uniquely to the registered MOD-0010 manifest", () => {
-  assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, "NRDC-MOD-0010"), "NRDC-MOD-0010");
-  assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, "catalog"), "NRDC-MOD-0010");
-  assert.equal(controlPlaneCanonicalRegistry.manifests.get("NRDC-MOD-0010"), catalogReadModelManifest);
+  assertCatalogRegistryResolution();
   assert.deepEqual(
-    [...controlPlaneCanonicalRegistry.manifests].filter(([id]) => id === "NRDC-MOD-0010"),
-    [["NRDC-MOD-0010", catalogReadModelManifest]],
+    [...controlPlaneCanonicalRegistry.manifests].filter(([id]) => id === catalogModuleId),
+    [[catalogModuleId, catalogReadModelManifest]],
   );
   assert.deepEqual(
-    [...controlPlaneCanonicalRegistry.aliases].filter(([alias]) => alias === "catalog"),
-    [["catalog", "NRDC-MOD-0010"]],
+    [...controlPlaneCanonicalRegistry.aliases].filter(([alias]) => alias === catalogModuleAlias),
+    [[catalogModuleAlias, catalogModuleId]],
   );
 });
 
@@ -76,12 +102,7 @@ test("health, failure, blast-radius, and continuity declarations stay truthful a
 });
 
 test("manifest declares no mutation or unrelated authority", () => {
-  const prohibitedCapabilities = [
-    "create", "update", "delete", "mutate", "write", "pricing", "rights",
-    "qualification", "production", "publication", "inventory", "provider",
-    "order", "commerce", "admin",
-  ];
-  assert.deepEqual(catalogReadModelManifest.capabilities, ["catalog.read"]);
+  assert.deepEqual(catalogReadModelManifest.capabilities, [catalogCapabilityId]);
   for (const prohibited of prohibitedCapabilities) {
     assert.equal(
       catalogReadModelManifest.capabilities.some((capability) => capability.includes(prohibited)),
@@ -92,9 +113,7 @@ test("manifest declares no mutation or unrelated authority", () => {
 });
 
 test("MOD-0007 protected actions and exact HUMAN/SERVICE isolation remain unchanged", () => {
-  assert.deepEqual(CONTROL_PLANE_PROTECTED_ACTIONS, [
-    "enable", "disable", "transition", "quarantine", "recovery.initiate", "requalify", "reenter",
-  ]);
+  assert.deepEqual(CONTROL_PLANE_PROTECTED_ACTIONS, expectedProtectedActions);
   const human = catalogAuthority();
   assert.deepEqual(authorizeControlPlaneAction(human, catalogTarget()), { allowed: true });
   assert.equal(authorizeControlPlaneAction(human, catalogTarget({ actorKind: "SERVICE" })).reason, "ACTOR_KIND_MISMATCH");
@@ -115,18 +134,13 @@ test("MOD-0007 protected actions and exact HUMAN/SERVICE isolation remain unchan
 });
 
 test("MOD-0013 can represent its required dependency on registered catalog.read", () => {
-  const customBuildCatalogDependency = {
-    moduleId: "NRDC-MOD-0010",
-    classification: "REQUIRED",
-    capabilities: ["catalog.read"],
-    rationale: "Resolve the exact published product and its Custom Build capability availability.",
-  };
+  const dependency = customBuildCatalogDependency();
   assert.equal(
-    canonicalModuleId(controlPlaneCanonicalRegistry, customBuildCatalogDependency.moduleId),
-    "NRDC-MOD-0010",
+    canonicalModuleId(controlPlaneCanonicalRegistry, dependency.moduleId),
+    catalogModuleId,
   );
   assert.equal(
-    customBuildCatalogDependency.capabilities.every((capability) =>
+    dependency.capabilities.every((capability) =>
       catalogReadModelManifest.capabilities.includes(capability)),
     true,
   );
@@ -153,12 +167,9 @@ test("FAFO rights and candidate vocabulary do not enter canonical Catalog author
 });
 
 test("authorized MOD-0013 through MOD-0026 registration preserves MOD-0010", () => {
-  for (let moduleNumber = 13; moduleNumber <= 26; moduleNumber += 1) {
-    const moduleId = `NRDC-MOD-${String(moduleNumber).padStart(4, "0")}`;
+  for (const moduleId of authorizedRegisteredModuleIds) {
     assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, moduleId), moduleId);
   }
-  assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, "NRDC-MOD-0010"), "NRDC-MOD-0010");
-  assert.equal(canonicalModuleId(controlPlaneCanonicalRegistry, "catalog"), "NRDC-MOD-0010");
-  assert.equal(controlPlaneCanonicalRegistry.manifests.get("NRDC-MOD-0010"), catalogReadModelManifest);
-  assert.deepEqual(catalogReadModelManifest.capabilities, ["catalog.read"]);
+  assertCatalogRegistryResolution();
+  assert.deepEqual(catalogReadModelManifest.capabilities, [catalogCapabilityId]);
 });

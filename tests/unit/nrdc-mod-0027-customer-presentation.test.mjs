@@ -85,6 +85,25 @@ test("MOD-0024 purpose isolation and unresolved customer authority fail closed",
   const editor = await new GalleryEligibilityService(eligibilityRepository({ CUSTOMER_PRESENTATION: eligibilityRights("CUSTOMER_PRESENTATION") })).evaluate(eligibilityAccess(), { identity, product: eligibilityProduct }); assert.equal(editor.value.decision.eligible, false); assert.ok(editor.value.decision.reasons.includes("RIGHTS_MISSING"));
 });
 
+test("MOD-0024 contains incompatible historical Rights provenance without rewriting audit evidence", async () => {
+  const historical = eligibilityRights("CUSTOMER_PRESENTATION");
+  historical.provenance = { ...historical.provenance, recordedAt: "2026-09-13T12:00:00" };
+  const before = structuredClone(historical);
+  const result = await new GalleryEligibilityService(eligibilityRepository({
+    CUSTOMER_PRESENTATION: historical,
+  })).evaluateForPurpose(eligibilityAccess(), {
+    purpose: "CUSTOMER_PRESENTATION",
+    identity,
+    product: eligibilityProduct,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.decision.eligible, false);
+  assert.equal(result.value.decision.status, "REVIEW_REQUIRED");
+  assert.ok(result.value.decision.reasons.includes("RIGHTS_EVIDENCE_MISSING"));
+  assert.deepEqual(result.value.evidence.rightsEvidence, historical.provenance);
+  assert.deepEqual(historical, before);
+});
+
 test("MOD-0024 missing, invalid, and unknown explicit purposes fail before repository access", async () => {
   for (const purpose of [undefined, "", "UNKNOWN"]) { const repo = eligibilityRepository(); const result = await new GalleryEligibilityService(repo).evaluateForPurpose(eligibilityAccess(), { purpose, identity, product: eligibilityProduct }); assert.deepEqual(result, { ok: false, code: "INVALID_STATE" }); assert.equal(repo.calls.length, 0); }
 });

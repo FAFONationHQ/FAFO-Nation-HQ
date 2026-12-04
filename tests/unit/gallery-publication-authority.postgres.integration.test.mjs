@@ -126,6 +126,113 @@ const command = (lineage, action, expectedVersion, name, version = lineage.v1) =
   createdAt: time(10 + expectedVersion),
 });
 
+async function capturePublicationAuthoritySnapshot(tenantId, authorityId) {
+  const [aggregate, eventHistory] = await prisma.$transaction([
+    prisma.galleryPublicationAuthority.findUnique({
+      where: { tenantId_id: { tenantId, id: authorityId } },
+      select: {
+        tenantId: true,
+        id: true,
+        masterId: true,
+        masterVersion: true,
+        assetId: true,
+        state: true,
+        version: true,
+      },
+    }),
+    prisma.galleryPublicationAuthorityEvent.findMany({
+      where: { tenantId, authorityId },
+      orderBy: [{ resultingVersion: "asc" }, { id: "asc" }],
+      select: {
+        tenantId: true,
+        id: true,
+        authorityId: true,
+        masterId: true,
+        masterVersion: true,
+        assetId: true,
+        operationId: true,
+        action: true,
+        previousState: true,
+        resultingState: true,
+        resultingVersion: true,
+      },
+    }),
+  ], { isolationLevel: "RepeatableRead" });
+  return { aggregate, eventCount: eventHistory.length, eventHistory };
+}
+
+function publicationAggregateFixture(lineage, name, overrides = {}) {
+  const prepared = command(lineage, "ESTABLISH", 0, name);
+  return {
+    tenantId: lineage.tenantId,
+    authorityId: prepared.authorityId,
+    masterId: prepared.masterId,
+    masterVersion: prepared.masterVersion,
+    assetId: prepared.assetId,
+    state: "NOT_PUBLISHED",
+    version: 0,
+    createdAt: time(20),
+    updatedAt: time(20),
+    ...overrides,
+  };
+}
+
+function publicationEventFixture(aggregate, name, overrides = {}) {
+  return {
+    tenantId: aggregate.tenantId,
+    eventId: id(name + "-event"),
+    authorityId: aggregate.authorityId,
+    masterId: aggregate.masterId,
+    masterVersion: aggregate.masterVersion,
+    assetId: aggregate.assetId,
+    operationId: id(name + "-operation"),
+    requestFingerprint: id(name + "-fingerprint"),
+    subjectId: operator,
+    action: "ESTABLISH",
+    previousState: null,
+    resultingState: "NOT_PUBLISHED",
+    resultingVersion: 0,
+    provenance: evidence(name, 20),
+    createdAt: time(20),
+    ...overrides,
+  };
+}
+
+const createPublicationAggregate = (tx, aggregate) => tx.$executeRaw`
+  INSERT INTO "GalleryPublicationAuthority" (
+    "tenantId", "id", "masterId", "masterVersion", "assetId",
+    "state", "version", "createdAt", "updatedAt"
+  ) VALUES (
+    ${aggregate.tenantId}, ${aggregate.authorityId}, ${aggregate.masterId},
+    ${aggregate.masterVersion}, ${aggregate.assetId}, ${aggregate.state},
+    ${aggregate.version}, ${new Date(aggregate.createdAt)}, ${new Date(aggregate.updatedAt)}
+  )`;
+
+const advancePublicationAggregate = (tx, aggregate, transition) => tx.$executeRaw`
+  UPDATE "GalleryPublicationAuthority"
+  SET "state" = ${transition.resultingState},
+      "version" = ${transition.resultingVersion},
+      "updatedAt" = ${new Date(transition.updatedAt)}
+  WHERE "tenantId" = ${aggregate.tenantId}
+    AND "id" = ${aggregate.authorityId}
+    AND "state" = ${transition.previousState}
+    AND "version" = ${transition.previousVersion}`;
+
+const insertPublicationEvent = (tx, event) => tx.$executeRaw`
+  INSERT INTO "GalleryPublicationAuthorityEvent" (
+    "tenantId", "id", "authorityId", "masterId", "masterVersion", "assetId",
+    "operationId", "requestFingerprint", "subjectId", "action", "previousState",
+    "resultingState", "resultingVersion", "provenance", "createdAt"
+  ) VALUES (
+    ${event.tenantId}, ${event.eventId}, ${event.authorityId}, ${event.masterId},
+    ${event.masterVersion}, ${event.assetId}, ${event.operationId},
+    ${event.requestFingerprint}, ${event.subjectId}, ${event.action},
+    ${event.previousState}, ${event.resultingState}, ${event.resultingVersion},
+    ${JSON.stringify(event.provenance)}::jsonb, ${new Date(event.createdAt)}
+  )`;
+
+const assertPublicationSnapshotUnchanged = (before, after) => assert.deepEqual(after, before);
+
 beforeAll(async () => {
   const identity = await prisma.$queryRawUnsafe("SELECT current_database() AS database, current_user AS user");
   assert.equal(identity[0].database, expectedDatabase);
@@ -359,6 +466,102 @@ test("database guards enforce non-public default and immutable event history", a
     where: { tenantId_id: { tenantId: tenantA, id: establish.eventId } },
     data: { resultingState: "PUBLISHED" },
   }), /history is immutable/);
+});
+
+test("deferred completeness rejects publication establishment without its immutable event", async () => {
+  const lineage = await seed("completeness-establish");
+  const aggregate = publicationAggregateFixture(lineage, "completeness-establish");
+  const before = await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId);
+  await assert.rejects(
+    prisma.$transaction(async (tx) => createPublicationAggregate(tx, aggregate)),
+    /requires an exact immutable event/,
+  );
+  const after = await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId);
+  assertPublicationSnapshotUnchanged(before, after);
+});
+
+test("deferred completeness rejects a publication transition without its event and rolls back exactly", async () => {
+  const lineage = await seed("completeness-transition");
+  const aggregate = publicationAggregateFixture(lineage, "completeness-transition");
+  assert.equal((await publication.decide(access(), command(lineage, "ESTABLISH", 0, "completeness-transition"))).ok, true);
+  const before = await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId);
+  await assert.rejects(prisma.$transaction(async (tx) => advancePublicationAggregate(tx, aggregate, {
+    previousState: "NOT_PUBLISHED", resultingState: "PUBLISHED",
+    previousVersion: 0, resultingVersion: 1, updatedAt: time(21),
+  })), /requires an exact immutable event/);
+  assertPublicationSnapshotUnchanged(
+    before,
+    await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId),
+  );
+});
+
+test("deferred completeness rejects a missing intermediate publication event", async () => {
+  const lineage = await seed("completeness-intermediate");
+  const aggregate = publicationAggregateFixture(lineage, "completeness-intermediate");
+  assert.equal((await publication.decide(access(), command(lineage, "ESTABLISH", 0, "completeness-intermediate"))).ok, true);
+  const before = await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId);
+  await assert.rejects(prisma.$transaction(async (tx) => {
+    await advancePublicationAggregate(tx, aggregate, {
+      previousState: "NOT_PUBLISHED", resultingState: "PUBLISHED",
+      previousVersion: 0, resultingVersion: 1, updatedAt: time(21),
+    });
+    await insertPublicationEvent(tx, publicationEventFixture(aggregate, "completeness-intermediate-publish", {
+      action: "PUBLISH", previousState: "NOT_PUBLISHED", resultingState: "PUBLISHED",
+      resultingVersion: 1, createdAt: time(21),
+    }));
+    await advancePublicationAggregate(tx, aggregate, {
+      previousState: "PUBLISHED", resultingState: "WITHDRAWN",
+      previousVersion: 1, resultingVersion: 2, updatedAt: time(22),
+    });
+  }), /requires an exact immutable event/);
+  assertPublicationSnapshotUnchanged(
+    before,
+    await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId),
+  );
+});
+
+test("deferred completeness accepts a complete multi-transition publication transaction", async () => {
+  const lineage = await seed("completeness-valid");
+  const aggregate = publicationAggregateFixture(lineage, "completeness-valid");
+  assert.equal((await publication.decide(access(), command(lineage, "ESTABLISH", 0, "completeness-valid"))).ok, true);
+  await prisma.$transaction(async (tx) => {
+    await advancePublicationAggregate(tx, aggregate, {
+      previousState: "NOT_PUBLISHED", resultingState: "PUBLISHED",
+      previousVersion: 0, resultingVersion: 1, updatedAt: time(21),
+    });
+    await insertPublicationEvent(tx, publicationEventFixture(aggregate, "completeness-valid-publish", {
+      action: "PUBLISH", previousState: "NOT_PUBLISHED", resultingState: "PUBLISHED",
+      resultingVersion: 1, createdAt: time(21),
+    }));
+    await advancePublicationAggregate(tx, aggregate, {
+      previousState: "PUBLISHED", resultingState: "WITHDRAWN",
+      previousVersion: 1, resultingVersion: 2, updatedAt: time(22),
+    });
+    await insertPublicationEvent(tx, publicationEventFixture(aggregate, "completeness-valid-withdraw", {
+      action: "WITHDRAW", previousState: "PUBLISHED", resultingState: "WITHDRAWN",
+      resultingVersion: 2, createdAt: time(22),
+    }));
+  });
+  const after = await capturePublicationAuthoritySnapshot(tenantA, aggregate.authorityId);
+  assert.equal(after.aggregate.state, "WITHDRAWN");
+  assert.equal(after.aggregate.version, 2);
+  assert.deepEqual(after.eventHistory.map((event) => event.resultingVersion), [0, 1, 2]);
+});
+
+test("existing publication guards reject wrong transition correspondence before deferred completeness", async () => {
+  const lineage = await seed("completeness-wrong-transition");
+  const aggregate = publicationAggregateFixture(lineage, "completeness-wrong-transition");
+  assert.equal((await publication.decide(access(), command(lineage, "ESTABLISH", 0, "completeness-wrong-transition"))).ok, true);
+  await assert.rejects(prisma.$transaction(async (tx) => {
+    await advancePublicationAggregate(tx, aggregate, {
+      previousState: "NOT_PUBLISHED", resultingState: "PUBLISHED",
+      previousVersion: 0, resultingVersion: 1, updatedAt: time(21),
+    });
+    await insertPublicationEvent(tx, publicationEventFixture(aggregate, "completeness-wrong-transition-event", {
+      action: "WITHDRAW", previousState: "PUBLISHED", resultingState: "WITHDRAWN",
+      resultingVersion: 1, createdAt: time(21),
+    }));
+  }), /event is invalid|event transition is invalid/);
 });
 
 test("publication contracts and results remain provider-neutral and contain no delivery surface", async () => {

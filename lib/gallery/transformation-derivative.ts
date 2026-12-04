@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import {
   GalleryBinaryValidationService,
@@ -102,8 +103,6 @@ type GateContext = Readonly<{
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference) && validId(value.authorityReference) && validDate(value.recordedAt);
 const permitted = (access: GalleryAccess): boolean => validId(access.tenantId)
   && validId(access.authorization.subjectId)
   && authorize(access.authorization, "custom-shop.operate").allowed;
@@ -124,7 +123,7 @@ const validRequest = (request: GalleryTransformationDerivativeRequest): boolean 
   && request.expectedOutputValidationVersion === 1
   && request.derivativeId !== request.assetId
   && request.assetId !== request.sourceAssetId
-  && validEvidence(request.provenance) && validDate(request.createdAt);
+  && authorityEvidenceFieldsAreValid(request.provenance) && validDate(request.createdAt);
 
 const fingerprint = (tenantId: string, request: GalleryTransformationDerivativeRequest): string =>
   createHash("sha256").update(JSON.stringify({
@@ -189,7 +188,8 @@ const inputGate = async (
   if (execution.transformationId !== request.transformationId
     || execution.state !== "ENGINE_SUCCEEDED" || execution.version !== request.expectedExecutionVersion
     || !execution.outputChecksum || execution.outputByteCount === null
-    || execution.outputMimeType !== "image/png" || !execution.resultEvidence) {
+    || execution.outputMimeType !== "image/png" || !execution.resultEvidence
+    || !authorityEvidenceFieldsAreValid(execution.provenance)) {
     throw new GateFault(execution.version !== request.expectedExecutionVersion ? "STALE_STATE" : "INPUT_GATE_REJECTED");
   }
   const transformation = await client.galleryTransformationOperation.findUnique({
@@ -203,7 +203,10 @@ const inputGate = async (
   });
   if (!sourceValidation || sourceValidation.state !== "VALID" || !sourceValidation.observedChecksum
     || sourceValidation.observedByteCount === null || sourceValidation.detectedFormat !== "PNG"
-    || !sourceValidation.structuralFacts || !sourceValidation.resultEvidence) {
+    || !sourceValidation.structuralFacts || !sourceValidation.resultEvidence
+    || !authorityEvidenceFieldsAreValid(
+      (sourceValidation.resultEvidence as Record<string, unknown>).acquisition,
+    )) {
     throw new GateFault("INPUT_GATE_REJECTED");
   }
   const sourceIngestion = await client.galleryIngestionAttempt.findUnique({
@@ -237,7 +240,8 @@ const inputGate = async (
     where: { tenantId_id: { tenantId, id: request.outputStorageOperationId } },
   });
   if (!storage || storage.transformationExecutionId !== execution.id || storage.state !== "VERIFIED"
-    || !storage.storageReference || !storage.storageReceipt || !storage.verificationEvidence || !storage.verifiedAt
+    || !storage.storageReference || !storage.storageReceipt
+    || !authorityEvidenceFieldsAreValid(storage.verificationEvidence) || !storage.verifiedAt
     || storage.observedChecksum !== execution.outputChecksum
     || storage.observedByteSize !== execution.outputByteCount
     || storage.observedMimeType !== execution.outputMimeType) throw new GateFault("STORAGE_NOT_VERIFIED");
@@ -262,7 +266,10 @@ const inputGate = async (
       || validation.validatorVersion !== request.validatorVersion || validation.detectedFormat !== "PNG"
       || validation.observedChecksum !== storage.observedChecksum
       || validation.observedByteCount !== storage.observedByteSize
-      || !validation.structuralFacts || !validation.resultEvidence) throw new GateFault("OUTPUT_VALIDATION_REJECTED");
+      || !validation.structuralFacts || !validation.resultEvidence
+      || !authorityEvidenceFieldsAreValid(
+        (validation.resultEvidence as Record<string, unknown>).acquisition,
+      )) throw new GateFault("OUTPUT_VALIDATION_REJECTED");
   }
 
   return Object.freeze({

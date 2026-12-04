@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import sharp from "sharp";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import type { GalleryBinaryAcquisitionPort, GalleryBinaryAcquisitionResult } from "./binary-validation.ts";
 import type { GalleryAccess } from "./repository.ts";
@@ -159,8 +160,6 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CHECKSUM = /^sha256:[0-9a-f]{64}$/;
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference) && validId(value.authorityReference) && validDate(value.recordedAt);
 const permitted = (access: GalleryAccess): boolean =>
   validId(access.tenantId)
   && validId(access.authorization.subjectId)
@@ -308,7 +307,10 @@ const authoritativeContext = async (
   });
   if (!validation || validation.state !== "VALID" || !validation.observedChecksum
     || validation.observedByteCount === null || validation.detectedFormat !== "PNG"
-    || !validation.structuralFacts || !validation.resultEvidence || !validation.completedAt) {
+    || !validation.structuralFacts || !validation.resultEvidence
+    || !authorityEvidenceFieldsAreValid(
+      (validation.resultEvidence as Record<string, unknown>).acquisition,
+    ) || !validation.completedAt) {
     throw new ContextFault("AUTHORITATIVE_INPUT_INVALID");
   }
   const structuralFacts = validation.structuralFacts as Record<string, unknown>;
@@ -328,7 +330,7 @@ const authoritativeContext = async (
     || storage.observedChecksum !== validation.observedChecksum
     || storage.observedByteSize !== validation.observedByteCount
     || storage.observedMimeType !== ingestion.mimeType
-    || !storage.verificationEvidence || !storage.verifiedAt) {
+    || !authorityEvidenceFieldsAreValid(storage.verificationEvidence) || !storage.verifiedAt) {
     throw new ContextFault("AUTHORITATIVE_INPUT_INVALID");
   }
   const canonicalJson = JSON.stringify(transformation.canonicalRecipe);
@@ -390,7 +392,7 @@ export class PrismaGalleryTransformationExecutionRepository {
       || (request.retryOfExecutionId !== undefined && !validId(request.retryOfExecutionId))
       || !Number.isSafeInteger(request.expectedTransformationVersion)
       || request.expectedTransformationVersion < 0 || !validCapabilities(capabilities)
-      || !validLimits(limits) || !validEvidence(request.provenance)
+      || !validLimits(limits) || !authorityEvidenceFieldsAreValid(request.provenance)
       || !validDate(request.createdAt) || !validDate(claimedAt)) return failure("INVALID_REQUEST");
     const requestFingerprint = fingerprint(access.tenantId, request, capabilities, limits);
     const claimed = new Date(claimedAt);
@@ -531,7 +533,7 @@ export class PrismaGalleryTransformationExecutionRepository {
   ): Promise<GalleryTransformationExecutionResult> {
     if (!permitted(access)) return failure("FORBIDDEN");
     if (!validId(executionId) || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0
-      || !validId(incident.code) || !validEvidence(incident.evidence) || !validDate(completedAt)) {
+      || !validId(incident.code) || !authorityEvidenceFieldsAreValid(incident.evidence) || !validDate(completedAt)) {
       return failure("INVALID_REQUEST");
     }
     return await this.transition(access, executionId, expectedVersion, {
@@ -549,7 +551,7 @@ export class PrismaGalleryTransformationExecutionRepository {
   ): Promise<GalleryTransformationExecutionResult> {
     if (!permitted(access)) return failure("FORBIDDEN");
     if (!validId(executionId) || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0
-      || !validId(incident.code) || !validEvidence(incident.evidence) || !validDate(completedAt)) {
+      || !validId(incident.code) || !authorityEvidenceFieldsAreValid(incident.evidence) || !validDate(completedAt)) {
       return failure("INVALID_REQUEST");
     }
     return await this.transition(access, executionId, expectedVersion, {

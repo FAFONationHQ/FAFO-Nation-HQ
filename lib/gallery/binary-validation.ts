@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { authorize } from "../domain/authorization.ts";
+import { authorityEvidenceFieldsAreValid } from "../domain/authority-evidence.ts";
 import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import type { GalleryAccess } from "./repository.ts";
 
@@ -185,10 +186,6 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CHECKSUM = /^[a-z0-9]+:[0-9a-f]+$/i;
 const validId = (value: string): boolean => ID.test(value);
 const validDate = (value: string): boolean => Number.isFinite(Date.parse(value));
-const validEvidence = (value: AssetEvidenceReference): boolean =>
-  validId(value.evidenceReference)
-  && validId(value.authorityReference)
-  && validDate(value.recordedAt);
 const permitted = (access: GalleryAccess): boolean =>
   validId(access.tenantId)
   && validId(access.authorization.subjectId)
@@ -208,7 +205,7 @@ const validRequest = (request: GalleryBinaryValidationRequest): boolean => {
   const limits = limitsFor(request);
   return [request.validationId, request.operationId, request.ingestionAttemptId,
     request.validatorVersion].every(validId)
-    && validEvidence(request.provenance)
+    && authorityEvidenceFieldsAreValid(request.provenance)
     && validDate(request.createdAt)
     && limits.maxByteCount > BigInt(0)
     && Number.isSafeInteger(limits.maxProbeBytes) && limits.maxProbeBytes >= 33 && limits.maxProbeBytes <= 65_536
@@ -304,7 +301,7 @@ const authoritativeInput = async (
     || storage.observedChecksum !== ingestion.checksum
     || storage.observedMimeType !== ingestion.mimeType
     || storage.observedByteSize !== ingestion.byteSize
-    || !storage.verificationEvidence || !storage.verifiedAt) return undefined;
+    || !authorityEvidenceFieldsAreValid(storage.verificationEvidence) || !storage.verifiedAt) return undefined;
   return Object.freeze({
     tenantId,
     ingestionAttemptId,
@@ -426,7 +423,7 @@ export class PrismaGalleryBinaryValidationRepository {
   ): Promise<GalleryBinaryValidationResult> {
     if (!permitted(access)) return failed("FORBIDDEN");
     if (!validId(validationId) || !validDate(terminal.completedAt)
-      || !validEvidence(terminal.resultEvidence.acquisition)
+      || !authorityEvidenceFieldsAreValid(terminal.resultEvidence.acquisition)
       || !validId(terminal.resultEvidence.validatorVersion)
       || !validDate(terminal.resultEvidence.validatedAt)
       || !validId(terminal.resultEvidence.reason)

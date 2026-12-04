@@ -1,5 +1,6 @@
 import { evaluateNrdcRights, type NrdcRightsAssessment } from "./rights.ts";
 import type { EditorMasterReference, EditorProductBinding } from "./editor.ts";
+import { authorityEvidenceFieldsAreValid } from "./authority-evidence.ts";
 
 /** Parent #4 identities. No visual deduplication or provider-ID substitution. */
 export type EditorAssetIdentity = EditorMasterReference & Readonly<{ assetId: string }>;
@@ -71,9 +72,6 @@ const validIdentity = (value: EditorMasterReference): boolean =>
   && identityKeys.every((key) => value[key] === undefined || identifier(value[key]));
 const sameIdentity = (a: EditorMasterReference, b: EditorMasterReference): boolean =>
   identityKeys.every((key) => a[key] === b[key]);
-const evidence = (value?: AssetEvidenceReference): boolean => !!value
-  && identifier(value.evidenceReference) && identifier(value.authorityReference)
-  && Number.isFinite(Date.parse(value.recordedAt));
 const commerceKeys = ["commerceRegion", "currency", "fulfillmentDestination", "fulfillmentDestinationId",
   "retailPrice", "checkout", "checkoutId", "providerJob", "providerJobId"];
 const hasCommerce = (value: object): boolean => commerceKeys.some((key) => Object.hasOwn(value, key));
@@ -125,7 +123,9 @@ export function evaluateEditorAssetReference(input: EditorAssetEligibilityInput)
     if (!["PRODUCTION_MASTER", "METHOD_DERIVATIVE", "PRESENTATION_ASSET"].includes(lineage.role)) add("INVALID_IDENTITY");
     if (lineage.lifecycle === "SUPERSEDED") add("MASTER_SUPERSEDED");
     else if (lineage.lifecycle !== "ACTIVE") add("INVALID_IDENTITY");
-    if (!evidence(lineage.provenance)) add("LINEAGE_EVIDENCE_MISSING", false);
+    if (!lineage.provenance || !authorityEvidenceFieldsAreValid(lineage.provenance)) {
+      add("LINEAGE_EVIDENCE_MISSING", false);
+    }
   }
 
   if (!rights) add("RIGHTS_MISSING");
@@ -155,7 +155,9 @@ export function evaluateEditorAssetReference(input: EditorAssetEligibilityInput)
       case "REVIEW_REQUIRED": add("QUALIFICATION_REVIEW_REQUIRED", false); break;
       default: add("QUALIFICATION_UNKNOWN", false);
     }
-    if (!evidence(qualification.provenance)) add("QUALIFICATION_EVIDENCE_MISSING", false);
+    if (!qualification.provenance || !authorityEvidenceFieldsAreValid(qualification.provenance)) {
+      add("QUALIFICATION_EVIDENCE_MISSING", false);
+    }
   }
   return result();
 }
