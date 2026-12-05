@@ -31,6 +31,7 @@ export type EditorAssetQualification = Readonly<{
   identity: EditorAssetIdentity;
   product: EditorProductBinding;
   status: "QUALIFIED" | "INCOMPATIBLE" | "REVIEW_REQUIRED" | "UNKNOWN" | "SUPERSEDED";
+  qualificationVersion?: string;
   provenance?: AssetEvidenceReference;
 }>;
 export type EditorAssetReferenceContext = Readonly<{

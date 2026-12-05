@@ -1,7 +1,10 @@
 import type { EditorProductBinding } from "../domain/editor.ts";
-import type { AssetEvidenceReference } from "../domain/editor-assets.ts";
 import { sameRightsIdentity } from "../domain/rights.ts";
-import { sameCompatibilityDecisionKey, type CompatibilityDecisionKey } from "../foundation/product-compatibility.ts";
+import {
+  compatibilityAuthority,
+  sameCompatibilityDecisionKey,
+  type CompatibilityDecisionKey,
+} from "../foundation/product-compatibility.ts";
 import type {
   ProductDefinitionAuthorityRead,
   ProductQualificationArtworkCandidateQuery,
@@ -11,15 +14,25 @@ import type {
   ProductRelationshipReadContract,
   ProductRelationshipReadQuery,
 } from "../foundation/prisma-product-truth-repository.ts";
+import type {
+  QualificationAuthorityReadRepository,
+  QualificationAuthorityRecord,
+} from "../foundation/prisma-qualification-authority-repository.ts";
 import { defineTenantQualifiedIdentity, sameCanonicalIdentity } from "../foundation/product-truth.ts";
 import {
   defineFoundationReference,
   exactFoundationId,
   type VersionedFoundationReference,
 } from "../foundation/stable-set.ts";
-import type { ProductBoundCustomerPresentationOrchestrationService } from "../gallery/customer-presentation-orchestration.ts";
-import type { CustomerSafePresentation } from "../gallery/customer-presentation-projection.ts";
+import type {
+  ProductBoundCustomerPresentationEvidence,
+  ProductBoundCustomerPresentationOrchestrationService,
+} from "../gallery/customer-presentation-orchestration.ts";
 import type { GalleryEligibilityService } from "../gallery/eligibility-service.ts";
+import type {
+  GalleryAssetAuthorityBindingRepository,
+  GalleryAssetAuthorityBindingSnapshot,
+} from "../gallery/asset-authority-binding.ts";
 import type { GalleryPublicationAuthorityService } from "../gallery/publication-authority.ts";
 import type { GalleryAccess, GalleryRepository } from "../gallery/repository.ts";
 import type {
@@ -362,6 +375,7 @@ function mappingEvidenceFailure(
   }
   if (mapping.evidence.some(({ state }) => state === "WITHDRAWN")) return "MAPPING_WITHDRAWN";
   if (mapping.evidence.some(({ state }) => state === "CONFLICTING")) return "MAPPING_CONFLICTING";
+  if (mapping.evidence.some(({ observedAt }) => Date.parse(observedAt) > evaluatedAt)) return "INSUFFICIENT_MAPPING_EVIDENCE";
   if (mapping.evidence.some(({ state, freshUntil }) =>
     state === "STALE" || Date.parse(freshUntil) < evaluatedAt)) return "MAPPING_STALE";
   return undefined;
@@ -488,16 +502,93 @@ export interface CatalogArtworkAuthorityReferenceReader {
   ): Promise<CatalogArtworkAuthorityReferenceReadResult>;
 }
 
-export interface CatalogGalleryEvidenceProvenanceResolver {
-  resolveEvidence(reference: AssetEvidenceReference): VersionedFoundationReference | undefined;
-}
+export type CatalogSourceNativeProvenanceSource =
+  | Readonly<{ kind: "MASTER_VERSION"; tenantId: string; masterId: string; versionRef: string }>
+  | Readonly<{
+      kind: "RIGHTS_DECISION";
+      tenantId: string;
+      assessmentId: string;
+      decisionAuthorityReference: string;
+      decisionVersion: number;
+    }>
+  | Readonly<{
+      kind: "ASSET_AUTHORITY_BINDING";
+      tenantId: string;
+      bindingId: string;
+      bindingVersion: number;
+    }>
+  | Readonly<{
+      kind: "QUALIFICATION_AUTHORITY";
+      tenantId: string;
+      authorityId: string;
+      authorityVersion: number;
+    }>
+  | Readonly<{
+      kind: "PUBLICATION_EVENT";
+      tenantId: string;
+      authorityId: string;
+      eventId: string;
+      resultingVersion: number;
+    }>
+  | Readonly<{
+      kind: "PRESENTATION_EVENT";
+      tenantId: string;
+      presentationId: string;
+      eventId: string;
+      resultingVersion: number;
+    }>;
 
-export interface CatalogCustomerPresentationAuthorityProvenanceReader {
-  readPresentationProvenance(
-    context: CatalogReadContext,
-    candidate: CatalogDiscoveryCandidate,
-    presentation: CustomerSafePresentation,
-  ): Promise<CatalogGalleryAuthorityReadResult>;
+export function catalogSourceNativeProvenance(
+  source: CatalogSourceNativeProvenanceSource,
+  tenantId: string,
+): VersionedFoundationReference | undefined {
+  try {
+    if (source.tenantId !== tenantId) return undefined;
+    if (source.kind === "MASTER_VERSION") {
+      return source.masterId && source.versionRef
+        ? defineFoundationReference({ authority: "NRDC-MOD-0016", id: source.masterId, version: source.versionRef })
+        : undefined;
+    }
+    if (source.kind === "RIGHTS_DECISION") {
+      return source.assessmentId && source.decisionAuthorityReference
+        && Number.isSafeInteger(source.decisionVersion) && source.decisionVersion > 0
+        ? defineFoundationReference({ authority: source.decisionAuthorityReference, id: source.assessmentId, version: String(source.decisionVersion) })
+        : undefined;
+    }
+    if (source.kind === "ASSET_AUTHORITY_BINDING") {
+      return source.bindingId
+        && Number.isSafeInteger(source.bindingVersion) && source.bindingVersion >= 0
+        ? defineFoundationReference({
+          authority: "gallery-asset-authority-binding",
+          id: source.bindingId,
+          version: String(source.bindingVersion),
+        })
+        : undefined;
+    }
+    if (source.kind === "QUALIFICATION_AUTHORITY") {
+      return source.authorityId
+        && Number.isSafeInteger(source.authorityVersion) && source.authorityVersion >= 0
+        ? defineFoundationReference({
+          authority: "qualification-authority",
+          id: source.authorityId,
+          version: String(source.authorityVersion),
+        })
+        : undefined;
+    }
+    if (source.kind === "PUBLICATION_EVENT") {
+      return source.authorityId && source.eventId
+        && Number.isSafeInteger(source.resultingVersion) && source.resultingVersion > 0
+        ? defineFoundationReference({ authority: source.authorityId, id: source.eventId, version: String(source.resultingVersion) })
+        : undefined;
+    }
+    if (source.kind !== "PRESENTATION_EVENT") return undefined;
+    return source.presentationId && source.eventId
+      && Number.isSafeInteger(source.resultingVersion) && source.resultingVersion > 0
+      ? defineFoundationReference({ authority: source.presentationId, id: source.eventId, version: String(source.resultingVersion) })
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const noCandidateProvenance = Object.freeze([]) as readonly [];
@@ -628,19 +719,169 @@ function candidateSetProvenance(
   ]);
 }
 
-function translatedEvidence(
-  resolver: CatalogGalleryEvidenceProvenanceResolver,
-  references: readonly (AssetEvidenceReference | undefined)[],
+function sourceNativeProvenance(
+  sources: readonly (CatalogSourceNativeProvenanceSource | undefined)[],
+  tenantId: string,
 ): readonly VersionedFoundationReference[] | undefined {
-  if (references.some((reference) => reference === undefined)) return undefined;
+  if (sources.some((source) => source === undefined)) return undefined;
   try {
-    const translated = references.map((reference) => resolver.resolveEvidence(reference!));
+    const translated = sources.map((source) => catalogSourceNativeProvenance(source!, tenantId));
     return translated.some((reference) => reference === undefined)
       ? undefined
       : Object.freeze(translated as VersionedFoundationReference[]);
   } catch {
     return undefined;
   }
+}
+
+type CatalogNativeQualificationAuthorityDependencies = Readonly<{
+  assetAuthorityBindings: Pick<GalleryAssetAuthorityBindingRepository, "readCurrent">;
+  qualificationAuthorities: Pick<QualificationAuthorityReadRepository, "readCurrent">;
+}>;
+
+type CatalogNativeQualificationAuthorityResolution = Readonly<{
+  disposition: "AUTHORITATIVE_ALLOW" | "AUTHORITATIVE_DENIAL" | "INFRASTRUCTURE_UNAVAILABLE";
+  authorityProvenance: readonly VersionedFoundationReference[];
+}>;
+
+function bindingSnapshotIsExact(
+  snapshot: GalleryAssetAuthorityBindingSnapshot,
+  candidate: ProductQualificationAuthorityCandidate,
+  tenantId: string,
+): boolean {
+  const { binding, history } = snapshot;
+  const governingEvent = history.at(-1);
+  return binding.tenantId === tenantId
+    && binding.state === "ACTIVE"
+    && binding.masterId === candidate.artworkLineage.artworkMaster.id
+    && binding.masterVersion === candidate.artworkLineage.artworkMasterPersistenceVersion
+    && binding.assetId === candidate.artworkLineage.exactAsset.id
+    && governingEvent !== undefined
+    && governingEvent.tenantId === binding.tenantId
+    && governingEvent.bindingId === binding.bindingId
+    && governingEvent.masterId === binding.masterId
+    && governingEvent.masterVersion === binding.masterVersion
+    && governingEvent.assetId === binding.assetId
+    && governingEvent.resultingState === binding.state
+    && governingEvent.resultingVersion === binding.version;
+}
+
+function qualificationAuthorityIsExact(
+  authority: QualificationAuthorityRecord,
+  candidate: ProductQualificationAuthorityCandidate,
+  tenantId: string,
+): boolean {
+  return authority.tenantId === tenantId
+    && authority.lifecycle === "ACTIVE"
+    && authority.qualificationId === candidate.qualification.decision.decisionId
+    && authority.qualificationPersistenceVersion === candidate.qualification.persistenceVersion;
+}
+
+async function resolveNativeQualificationAuthority(
+  dependencies: CatalogNativeQualificationAuthorityDependencies,
+  context: CatalogReadContext,
+  candidate: ProductQualificationAuthorityCandidate,
+): Promise<CatalogNativeQualificationAuthorityResolution> {
+  const { artworkLineage, qualification, relationship } = candidate;
+  const key = qualification.decision.key;
+  let currentCompatibilityIsAllowed = false;
+  let exactReferencesAreValid = false;
+  try {
+    currentCompatibilityIsAllowed = compatibilityAuthority(
+      qualification.decision,
+      key,
+      context.evaluatedAt,
+    ).compatible;
+    defineFoundationReference(artworkLineage.artworkMaster);
+    defineFoundationReference(artworkLineage.exactAsset);
+    defineFoundationReference(key.artworkMaster);
+    defineFoundationReference(key.exactAsset);
+    exactReferencesAreValid = true;
+  } catch {
+    exactReferencesAreValid = false;
+  }
+  if (!currentCompatibilityIsAllowed
+    || qualification.invalidationReason !== undefined
+    || !qualification.authority.compatible
+    || !exactReferencesAreValid
+    || artworkLineage.tenantId !== context.tenantId
+    || key.tenantId !== context.tenantId
+    || key.artworkMaster.authority !== artworkLineage.artworkMaster.authority
+    || key.artworkMaster.id !== artworkLineage.artworkMaster.id
+    || key.artworkMaster.version !== artworkLineage.artworkMaster.version
+    || key.exactAsset.authority !== artworkLineage.exactAsset.authority
+    || key.exactAsset.id !== artworkLineage.exactAsset.id
+    || key.exactAsset.version !== artworkLineage.exactAsset.version) {
+    return Object.freeze({ disposition: "AUTHORITATIVE_DENIAL", authorityProvenance: noCandidateProvenance });
+  }
+
+  let bindingRead: Awaited<ReturnType<GalleryAssetAuthorityBindingRepository["readCurrent"]>>;
+  try {
+    bindingRead = await dependencies.assetAuthorityBindings.readCurrent(
+      context as GalleryAccess,
+      artworkLineage.exactAsset.id,
+    );
+  } catch {
+    return Object.freeze({ disposition: "INFRASTRUCTURE_UNAVAILABLE", authorityProvenance: noCandidateProvenance });
+  }
+  if (!bindingRead.ok) {
+    return Object.freeze({
+      disposition: bindingRead.code === "PERSISTENCE_FAILURE"
+        ? "INFRASTRUCTURE_UNAVAILABLE"
+        : "AUTHORITATIVE_DENIAL",
+      authorityProvenance: noCandidateProvenance,
+    });
+  }
+  if (!bindingSnapshotIsExact(bindingRead.value, candidate, context.tenantId)) {
+    return Object.freeze({ disposition: "AUTHORITATIVE_DENIAL", authorityProvenance: noCandidateProvenance });
+  }
+
+  let authorityRead: Awaited<ReturnType<QualificationAuthorityReadRepository["readCurrent"]>>;
+  try {
+    authorityRead = await dependencies.qualificationAuthorities.readCurrent(context as GalleryAccess, {
+      assetAuthorityBindingId: bindingRead.value.binding.bindingId,
+      key,
+      bindings: Object.freeze({
+        artworkMasterVersion: artworkLineage.artworkMasterPersistenceVersion,
+        productVersion: relationship.product.persistenceVersion,
+        variantVersion: relationship.variant.persistenceVersion,
+        surfaceVersion: relationship.surface.persistenceVersion,
+        ...(relationship.nationalEdition
+          ? { nationalEditionVersion: relationship.nationalEdition.persistenceVersion }
+          : {}),
+      }),
+    });
+  } catch {
+    return Object.freeze({ disposition: "INFRASTRUCTURE_UNAVAILABLE", authorityProvenance: noCandidateProvenance });
+  }
+  if (!authorityRead.ok) {
+    return Object.freeze({
+      disposition: authorityRead.code === "PERSISTENCE_FAILURE"
+        ? "INFRASTRUCTURE_UNAVAILABLE"
+        : "AUTHORITATIVE_DENIAL",
+      authorityProvenance: noCandidateProvenance,
+    });
+  }
+  if (!qualificationAuthorityIsExact(authorityRead.value, candidate, context.tenantId)) {
+    return Object.freeze({ disposition: "AUTHORITATIVE_DENIAL", authorityProvenance: noCandidateProvenance });
+  }
+  const authorityProvenance = sourceNativeProvenance([
+    Object.freeze({
+      kind: "ASSET_AUTHORITY_BINDING",
+      tenantId: bindingRead.value.binding.tenantId,
+      bindingId: bindingRead.value.binding.bindingId,
+      bindingVersion: bindingRead.value.binding.version,
+    }),
+    Object.freeze({
+      kind: "QUALIFICATION_AUTHORITY",
+      tenantId: authorityRead.value.tenantId,
+      authorityId: authorityRead.value.authorityId,
+      authorityVersion: authorityRead.value.version,
+    }),
+  ], context.tenantId);
+  return authorityProvenance
+    ? Object.freeze({ disposition: "AUTHORITATIVE_ALLOW", authorityProvenance })
+    : Object.freeze({ disposition: "AUTHORITATIVE_DENIAL", authorityProvenance: noCandidateProvenance });
 }
 
 type CandidateRelationshipResolution =
@@ -655,7 +896,9 @@ type CandidateRelationshipResolution =
     }>;
 
 async function resolveCandidateRelationship(
-  enumeration: CatalogQualificationCandidateEnumerationReader,
+  dependencies: CatalogNativeQualificationAuthorityDependencies & Readonly<{
+    enumeration: CatalogQualificationCandidateEnumerationReader;
+  }>,
   context: CatalogReadContext,
   candidate: CatalogDiscoveryCandidate,
 ): Promise<CandidateRelationshipResolution> {
@@ -666,7 +909,7 @@ async function resolveCandidateRelationship(
   }
   let read: ProductQualificationCandidateReadResult;
   try {
-    read = await enumeration.discoverQualificationCandidatesForProduct(
+    read = await dependencies.enumeration.discoverQualificationCandidatesForProduct(
       candidate.product,
       context.evaluatedAt,
     );
@@ -685,19 +928,29 @@ async function resolveCandidateRelationship(
   if (exact.disposition !== "AUTHORITATIVE_ALLOW") {
     return Object.freeze({ disposition: "AUTHORITATIVE_DENIAL", authorityProvenance: exact.authorityProvenance });
   }
+  const nativeAuthority = await resolveNativeQualificationAuthority(dependencies, context, exact);
+  if (nativeAuthority.disposition !== "AUTHORITATIVE_ALLOW") {
+    return Object.freeze({
+      disposition: nativeAuthority.disposition,
+      authorityProvenance: nativeAuthority.authorityProvenance,
+    });
+  }
   return Object.freeze({
     disposition: "AUTHORITATIVE_ALLOW",
     relationship: exact.relationship,
-    authorityProvenance: exact.authorityProvenance,
+    authorityProvenance: Object.freeze([
+      ...exact.authorityProvenance,
+      ...nativeAuthority.authorityProvenance,
+    ]),
   });
 }
 
-export type ProductTruthCatalogCandidateAuthorityAdapterDependencies = Readonly<{
-  enumeration: CatalogQualificationCandidateEnumerationReader;
-  artworkReferences: CatalogArtworkAuthorityReferenceReader;
-  gallery: Pick<GalleryRepository, "getAssetLineage">;
-  provenance: CatalogGalleryEvidenceProvenanceResolver;
-}>;
+export type ProductTruthCatalogCandidateAuthorityAdapterDependencies =
+  CatalogNativeQualificationAuthorityDependencies & Readonly<{
+    enumeration: CatalogQualificationCandidateEnumerationReader;
+    artworkReferences: CatalogArtworkAuthorityReferenceReader;
+    gallery: Pick<GalleryRepository, "getAssetLineage">;
+  }>;
 
 export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCandidateAuthorityReader {
   constructor(private readonly dependencies: ProductTruthCatalogCandidateAuthorityAdapterDependencies) {}
@@ -734,10 +987,10 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
         ...read.authorityProvenance,
       ]);
     }
-    const baseProvenance = Object.freeze([
+    const observedProvenance: VersionedFoundationReference[] = [
       ...references.authorityProvenance,
       ...candidateSetProvenance(read),
-    ]);
+    ];
     if (read.candidates.some(({ artworkLineage, qualification }) =>
       artworkLineage.tenantId !== context.tenantId
       || qualification.decision.key.tenantId !== context.tenantId
@@ -745,11 +998,17 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
       || artworkLineage.artworkMaster.version !== query.lineage.identity.productionMasterVersion
       || artworkLineage.artworkMasterPersistenceVersion !== query.lineage.masterVersion
       || artworkLineage.exactAsset.id !== query.lineage.identity.assetId)) {
-      return candidateFailure("AUTHORITATIVE_DENIAL", baseProvenance);
+      return candidateFailure("AUTHORITATIVE_DENIAL", observedProvenance);
     }
     const allowedCandidates = independentlyAllowedCandidates(read.candidates);
     const candidates: CatalogDiscoveryCandidate[] = [];
     for (const enumerated of allowedCandidates) {
+      const nativeAuthority = await resolveNativeQualificationAuthority(this.dependencies, context, enumerated);
+      if (nativeAuthority.disposition === "INFRASTRUCTURE_UNAVAILABLE") {
+        return candidateFailure("INFRASTRUCTURE_UNAVAILABLE", observedProvenance);
+      }
+      if (nativeAuthority.disposition !== "AUTHORITATIVE_ALLOW") continue;
+      observedProvenance.push(...nativeAuthority.authorityProvenance);
       const product = products.find(({ disposition, definition, persistenceVersion }) =>
         disposition === "AUTHORITATIVE_ALLOW"
         && sameCanonicalIdentity(definition.identity, enumerated.relationship.product.identity)
@@ -759,14 +1018,18 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
         enumerated.relationship,
         query.lineage,
         enumerated.qualification.decision.key,
-        [...references.authorityProvenance, ...enumerated.authorityProvenance],
+        [
+          ...references.authorityProvenance,
+          ...enumerated.authorityProvenance,
+          ...nativeAuthority.authorityProvenance,
+        ],
       ));
     }
-    if (candidates.length === 0) return candidateFailure("AUTHORITATIVE_DENIAL", baseProvenance);
+    if (candidates.length === 0) return candidateFailure("AUTHORITATIVE_DENIAL", observedProvenance);
     return Object.freeze({
       disposition: "AUTHORITATIVE_ALLOW",
       candidates: Object.freeze(candidates) as readonly [CatalogDiscoveryCandidate, ...CatalogDiscoveryCandidate[]],
-      authorityProvenance: baseProvenance,
+      authorityProvenance: Object.freeze(observedProvenance),
     });
   }
 
@@ -802,6 +1065,20 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
       if (!relationshipMatchesReadContract(enumerated.relationship, relationship)) {
         continue;
       }
+      if (enumerated.qualification.decision.key.exactAsset.authority
+          !== enumerated.artworkLineage.exactAsset.authority
+        || enumerated.qualification.decision.key.exactAsset.id
+          !== enumerated.artworkLineage.exactAsset.id
+        || enumerated.qualification.decision.key.exactAsset.version
+          !== enumerated.artworkLineage.exactAsset.version) {
+        continue;
+      }
+      const nativeAuthority = await resolveNativeQualificationAuthority(this.dependencies, context, enumerated);
+      if (nativeAuthority.disposition === "INFRASTRUCTURE_UNAVAILABLE") {
+        return candidateFailure("INFRASTRUCTURE_UNAVAILABLE", observedProvenance);
+      }
+      if (nativeAuthority.disposition !== "AUTHORITATIVE_ALLOW") continue;
+      observedProvenance.push(...nativeAuthority.authorityProvenance);
       let lineage: Awaited<ReturnType<GalleryRepository["getAssetLineage"]>>;
       try {
         lineage = await this.dependencies.gallery.getAssetLineage(
@@ -826,9 +1103,6 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
         || value.asset.identity.assetId !== enumerated.artworkLineage.exactAsset.id) {
         continue;
       }
-      const lineageProvenance = translatedEvidence(this.dependencies.provenance, [value.asset.provenance]);
-      if (!lineageProvenance) continue;
-      observedProvenance.push(...lineageProvenance);
       const artwork = Object.freeze({
         tenantId: context.tenantId,
         identity: value.asset.identity as CatalogDiscoveryCandidate["artwork"]["identity"],
@@ -838,7 +1112,7 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
         enumerated.relationship,
         artwork,
         enumerated.qualification.decision.key,
-        [...enumerated.authorityProvenance, ...lineageProvenance],
+        [...enumerated.authorityProvenance, ...nativeAuthority.authorityProvenance],
       ));
     }
     if (candidates.length === 0) return candidateFailure("AUTHORITATIVE_DENIAL", observedProvenance);
@@ -850,7 +1124,7 @@ export class ProductTruthCatalogCandidateAuthorityAdapter implements CatalogCand
   }
 }
 
-type GovernedGalleryAdapterDependencies = Readonly<{
+type GovernedGalleryAdapterDependencies = CatalogNativeQualificationAuthorityDependencies & Readonly<{
   enumeration: CatalogQualificationCandidateEnumerationReader;
   bindingResolver: GovernedEditorProductBindingResolver;
 }>;
@@ -860,7 +1134,7 @@ async function resolveGovernedBinding(
   context: CatalogReadContext,
   candidate: CatalogDiscoveryCandidate,
 ): Promise<GovernedEditorProductBindingResolutionResult> {
-  const relationship = await resolveCandidateRelationship(dependencies.enumeration, context, candidate);
+  const relationship = await resolveCandidateRelationship(dependencies, context, candidate);
   if (relationship.disposition !== "AUTHORITATIVE_ALLOW") {
     return relationship.disposition === "CANONICAL_ABSENCE"
       ? failure("CANONICAL_ABSENCE", "MAPPING_NOT_FOUND", relationship.authorityProvenance)
@@ -868,18 +1142,24 @@ async function resolveGovernedBinding(
         ? failure("INFRASTRUCTURE_UNAVAILABLE", "MAPPING_INFRASTRUCTURE_UNAVAILABLE", relationship.authorityProvenance)
         : failure("AUTHORITATIVE_DENIAL", "PRODUCT_RELATIONSHIP_MISMATCH", relationship.authorityProvenance);
   }
-  return dependencies.bindingResolver.resolve({
+  const binding = await dependencies.bindingResolver.resolve({
     tenantId: context.tenantId,
     relationship: relationship.relationship,
     applicability: "GALLERY_CUSTOMER_PRESENTATION",
     evaluatedAt: context.evaluatedAt,
+  });
+  return Object.freeze({
+    ...binding,
+    authorityProvenance: Object.freeze([
+      ...relationship.authorityProvenance,
+      ...binding.authorityProvenance,
+    ]),
   });
 }
 
 export type ProductTruthCatalogGalleryEligibilityAuthorityAdapterDependencies =
   GovernedGalleryAdapterDependencies & Readonly<{
     eligibility: Pick<GalleryEligibilityService, "evaluateForPurpose">;
-    provenance: CatalogGalleryEvidenceProvenanceResolver;
   }>;
 
 export class ProductTruthCatalogGalleryEligibilityAuthorityAdapter
@@ -915,12 +1195,25 @@ implements CatalogGalleryEligibilityAuthorityReader {
       && value.evidence.masterVersion === candidate.artwork.masterVersion
       && value.evidence.masterVersionRef === candidate.artwork.identity.productionMasterVersion
       && value.evidence.assetId === candidate.artwork.identity.assetId
-      && sameRightsIdentity(value.identity, candidate.artwork.identity);
-    const evidence = translatedEvidence(this.dependencies.provenance, [
-      value.evidence.lineageEvidence,
-      value.evidence.rightsEvidence,
-      value.evidence.qualificationEvidence,
-    ]);
+      && sameRightsIdentity(value.identity, candidate.artwork.identity)
+      && value.evidence.masterAuthority?.masterId === value.evidence.masterId
+      && value.evidence.masterAuthority?.versionRef === value.evidence.masterVersionRef
+      && !!value.evidence.rightsAssessmentId
+      && value.evidence.rightsAuthority?.assessmentId === value.evidence.rightsAssessmentId
+      && !!value.evidence.qualificationId
+      && value.evidence.qualificationAuthority?.qualificationId === value.evidence.qualificationId
+      && typeof value.evidence.qualificationAuthority.qualificationVersion === "string"
+      && value.evidence.qualificationAuthority.qualificationVersion.trim().length > 0;
+    const evidence = sourceNativeProvenance([
+      value.evidence.masterAuthority ? Object.freeze({
+        kind: "MASTER_VERSION",
+        ...value.evidence.masterAuthority,
+      }) : undefined,
+      value.evidence.rightsAuthority ? Object.freeze({
+        kind: "RIGHTS_DECISION",
+        ...value.evidence.rightsAuthority,
+      }) : undefined,
+    ], context.tenantId);
     if (!exactLineage || !value.decision.eligible || value.decision.status !== "ELIGIBLE" || !evidence) {
       return galleryFailure("AUTHORITATIVE_DENIAL", binding.authorityProvenance);
     }
@@ -937,7 +1230,6 @@ implements CatalogGalleryEligibilityAuthorityReader {
 
 export type ProductTruthCatalogGalleryPublicationAuthorityAdapterDependencies = Readonly<{
   publication: Pick<GalleryPublicationAuthorityService, "read">;
-  provenance: CatalogGalleryEvidenceProvenanceResolver;
 }>;
 
 export class ProductTruthCatalogGalleryPublicationAuthorityAdapter
@@ -962,25 +1254,95 @@ implements CatalogGalleryPublicationAuthorityReader {
       && authority.masterId === candidate.artwork.identity.productionMasterId
       && authority.masterVersion === candidate.artwork.masterVersion
       && authority.assetId === candidate.artwork.identity.assetId;
-    const evidence = translatedEvidence(
-      this.dependencies.provenance,
-      history.map(({ provenance }) => provenance),
-    );
-    if (!exactLineage || authority.state !== "PUBLISHED" || !evidence || evidence.length === 0) {
-      return galleryFailure("AUTHORITATIVE_DENIAL", evidence ?? noCandidateProvenance);
+    const governingEvent = history.at(-1);
+    const exactHistory = governingEvent
+      && governingEvent.tenantId === authority.tenantId
+      && governingEvent.authorityId === authority.authorityId
+      && governingEvent.masterId === authority.masterId
+      && governingEvent.masterVersion === authority.masterVersion
+      && governingEvent.assetId === authority.assetId
+      && governingEvent.resultingState === authority.state
+      && governingEvent.resultingVersion === authority.version;
+    const evidence = governingEvent && exactHistory
+      ? catalogSourceNativeProvenance(Object.freeze({
+        kind: "PUBLICATION_EVENT",
+        tenantId: governingEvent.tenantId,
+        authorityId: governingEvent.authorityId,
+        eventId: governingEvent.eventId,
+        resultingVersion: governingEvent.resultingVersion,
+      }), context.tenantId)
+      : undefined;
+    if (!exactLineage || authority.state !== "PUBLISHED" || !evidence) {
+      return galleryFailure("AUTHORITATIVE_DENIAL", evidence ? [evidence] : noCandidateProvenance);
     }
     return Object.freeze({
       disposition: "AUTHORITATIVE_ALLOW",
-      authorityProvenance: Object.freeze([...candidate.authorityProvenance, ...evidence]),
+      authorityProvenance: Object.freeze([...candidate.authorityProvenance, evidence]),
     });
   }
 }
 
 export type ProductTruthCatalogCustomerPresentationAuthorityAdapterDependencies =
   GovernedGalleryAdapterDependencies & Readonly<{
-    presentation: Pick<ProductBoundCustomerPresentationOrchestrationService, "project">;
-    provenance: CatalogCustomerPresentationAuthorityProvenanceReader;
+    presentation: Pick<ProductBoundCustomerPresentationOrchestrationService, "projectWithEvidence">;
   }>;
+
+function customerPresentationEvidenceSources(
+  evidence: ProductBoundCustomerPresentationEvidence,
+): readonly (CatalogSourceNativeProvenanceSource | undefined)[] {
+  if (evidence.qualification.value.status !== "QUALIFIED"
+    || typeof evidence.qualification.value.qualificationVersion !== "string"
+    || evidence.qualification.value.qualificationVersion.trim().length === 0) {
+    return Object.freeze([undefined]);
+  }
+  const publication = evidence.publication.history.at(-1);
+  const presentation = evidence.presentation.history.at(-1);
+  const publicationIsGoverning = publication
+    && publication.tenantId === evidence.publication.authority.tenantId
+    && publication.authorityId === evidence.publication.authority.authorityId
+    && publication.masterId === evidence.publication.authority.masterId
+    && publication.masterVersion === evidence.publication.authority.masterVersion
+    && publication.assetId === evidence.publication.authority.assetId
+    && publication.resultingState === evidence.publication.authority.state
+    && publication.resultingVersion === evidence.publication.authority.version;
+  const presentationIsGoverning = presentation
+    && presentation.tenantId === evidence.presentation.presentation.tenantId
+    && presentation.presentationId === evidence.presentation.presentation.presentationId
+    && presentation.masterId === evidence.presentation.presentation.masterId
+    && presentation.masterVersion === evidence.presentation.presentation.masterVersion
+    && presentation.assetId === evidence.presentation.presentation.assetId
+    && presentation.resultingState === evidence.presentation.presentation.state
+    && presentation.resultingVersion === evidence.presentation.presentation.version;
+  return Object.freeze([
+    Object.freeze({
+      kind: "MASTER_VERSION",
+      tenantId: evidence.lineage.version.tenantId,
+      masterId: evidence.lineage.version.masterId,
+      versionRef: evidence.lineage.version.versionRef,
+    }),
+    evidence.rights.value.purpose === "CUSTOMER_PRESENTATION" ? Object.freeze({
+      kind: "RIGHTS_DECISION",
+      tenantId: evidence.rights.value.tenantId,
+      assessmentId: evidence.rights.assessmentId,
+      decisionAuthorityReference: evidence.rights.value.decisionAuthorityReference,
+      decisionVersion: evidence.rights.value.decisionVersion,
+    }) : undefined,
+    publication && publicationIsGoverning ? Object.freeze({
+      kind: "PUBLICATION_EVENT",
+      tenantId: publication.tenantId,
+      authorityId: publication.authorityId,
+      eventId: publication.eventId,
+      resultingVersion: publication.resultingVersion,
+    }) : undefined,
+    presentation && presentationIsGoverning ? Object.freeze({
+      kind: "PRESENTATION_EVENT",
+      tenantId: presentation.tenantId,
+      presentationId: presentation.presentationId,
+      eventId: presentation.eventId,
+      resultingVersion: presentation.resultingVersion,
+    }) : undefined,
+  ]);
+}
 
 export class ProductTruthCatalogCustomerPresentationAuthorityAdapter
 implements CatalogCustomerPresentationAuthorityReader {
@@ -994,9 +1356,9 @@ implements CatalogCustomerPresentationAuthorityReader {
     if (binding.disposition !== "AUTHORITATIVE_ALLOW") {
       return presentationFailure(binding.disposition, binding.authorityProvenance);
     }
-    let projected: Awaited<ReturnType<ProductBoundCustomerPresentationOrchestrationService["project"]>>;
+    let projected: Awaited<ReturnType<ProductBoundCustomerPresentationOrchestrationService["projectWithEvidence"]>>;
     try {
-      projected = await this.dependencies.presentation.project({
+      projected = await this.dependencies.presentation.projectWithEvidence({
         access: context as GalleryAccess,
         assetId: candidate.artwork.identity.assetId,
         product: binding.binding,
@@ -1008,36 +1370,28 @@ implements CatalogCustomerPresentationAuthorityReader {
       galleryFailureDisposition(projected.code),
       binding.authorityProvenance,
     );
-    const exactLineage = projected.value.lineage.masterId === candidate.artwork.identity.productionMasterId
-      && projected.value.lineage.masterVersion === candidate.artwork.masterVersion
-      && projected.value.lineage.masterVersionRef === candidate.artwork.identity.productionMasterVersion
-      && projected.value.lineage.assetId === candidate.artwork.identity.assetId;
+    const exactLineage = projected.value.presentation.lineage.masterId === candidate.artwork.identity.productionMasterId
+      && projected.value.presentation.lineage.masterVersion === candidate.artwork.masterVersion
+      && projected.value.presentation.lineage.masterVersionRef === candidate.artwork.identity.productionMasterVersion
+      && projected.value.presentation.lineage.assetId === candidate.artwork.identity.assetId
+      && projected.value.evidence.lineage.asset.tenantId === context.tenantId
+      && sameRightsIdentity(projected.value.evidence.lineage.asset.identity, candidate.artwork.identity)
+      && projected.value.evidence.lineage.version.version === candidate.artwork.masterVersion;
     if (!exactLineage) return presentationFailure("AUTHORITATIVE_DENIAL", binding.authorityProvenance);
-    let provenance: CatalogGalleryAuthorityReadResult;
-    try {
-      provenance = await this.dependencies.provenance.readPresentationProvenance(
-        context,
-        candidate,
-        projected.value,
-      );
-    } catch {
-      return presentationFailure("INFRASTRUCTURE_UNAVAILABLE", binding.authorityProvenance);
-    }
-    if (provenance.disposition !== "AUTHORITATIVE_ALLOW" || provenance.authorityProvenance.length === 0) {
-      return presentationFailure(provenance.disposition === "AUTHORITATIVE_ALLOW"
-        ? "AUTHORITATIVE_DENIAL"
-        : provenance.disposition, [
-        ...binding.authorityProvenance,
-        ...provenance.authorityProvenance,
-      ]);
+    const provenance = sourceNativeProvenance(
+      customerPresentationEvidenceSources(projected.value.evidence),
+      context.tenantId,
+    );
+    if (!provenance || provenance.length === 0) {
+      return presentationFailure("AUTHORITATIVE_DENIAL", binding.authorityProvenance);
     }
     return Object.freeze({
       disposition: "AUTHORITATIVE_ALLOW",
-      presentation: projected.value,
+      presentation: projected.value.presentation,
       authorityProvenance: Object.freeze([
         ...candidate.authorityProvenance,
         ...binding.authorityProvenance,
-        ...provenance.authorityProvenance,
+        ...provenance,
       ]),
     });
   }

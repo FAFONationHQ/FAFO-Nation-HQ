@@ -26,7 +26,7 @@ export const catalogReadModelManifest = defineCanonicalModuleManifest({
   healthContract: {
     applicability: "NOT_APPLICABLE",
     justification:
-      "Catalog reads are deterministic in-process operations backed by approved bundled typed/static data; no runtime health probe applies.",
+      "Registered legacy Catalog reads are deterministic in-process operations backed by approved bundled typed/static data; no runtime health probe applies to that registered path. The separately composed asynchronous canonical runtime depends on durable authorities and is not activated by this manifest.",
   },
   failureContract: {
     modes: ["FAIL_CLOSED"],
@@ -35,12 +35,12 @@ export const catalogReadModelManifest = defineCanonicalModuleManifest({
   degradedModeContract: {
     mode: "NONE",
     reason:
-      "Missing or unpublished products remain absent, and unsupported requests cannot infer or fabricate Catalog truth.",
+      "Missing or unpublished products remain absent, and unsupported requests cannot infer or fabricate Catalog truth. Canonical denial and infrastructure unavailability cannot authorize static fallback. Governed static presentation remains disabled in production.",
   },
   isolationContract:
     "Contain failure to the exact product, collection, or Catalog read request.",
   replacementContract:
-    "A replacement must preserve the provider-neutral CatalogReader contract and its published-only, exact-lookup, collection, destination, and collection-product semantics.",
+    "A replacement must preserve the provider-neutral CatalogReader contract and its published-only, exact-lookup, collection, destination, and collection-product semantics. Canonical runtime integration must additionally preserve tenant-qualified discovery, exact authority provenance and non-commercial boundaries.",
   continuityContract: {
     classification: "STATELESS",
     strategy:
@@ -55,12 +55,12 @@ export const catalogReadModelManifest = defineCanonicalModuleManifest({
   securityBoundary:
     "Read-only server-side Catalog access; approved source changes and intentional lifecycle actions require exact HUMAN authority, while SERVICE receives no mutation or broad policy authority.",
   dataAuthority:
-    "The reusable Catalog read contract exposes published-product and collection facts; the current bundled typed/static data remains FAFO-specific source data.",
+    "The registered legacy Catalog exposes published-product and collection facts from FAFO-specific bundled data. The separately composed canonical runtime consumes tenant-qualified Product Truth and Gallery authorities without acquiring their persistence or mutation authority. Static presentation cannot substitute for canonical authority.",
   persistenceAuthority: "NONE; this manifest owns no persistence.",
   observabilityContract:
-    "Expose truthful typed results or absence without fabricating product, publication, capability, inventory, pricing, rights, or provider truth.",
+    "Expose truthful typed results or absence without fabricating product, publication, capability, inventory, pricing, rights, or provider truth. Canonical discovery distinguishes authoritative allowance, denial, absence and infrastructure unavailability.",
   evidenceContract:
-    "Focused manifest tests plus existing Catalog and Store Build contract tests for published listing, exact-slug lookup, collections, destinations, and published products per collection.",
+    "Focused manifest tests plus existing Catalog and Store Build contract tests for published listing, exact-slug lookup, collections, destinations, and published products per collection. Separate canonical runtime and governed fallback acceptance evidence is required before activation; simulated mapping approval cannot establish production authority.",
   customerImpact: "DEGRADED_EXPERIENCE",
   roadmap: { classification: "V1", status: "PARTIAL" },
 });

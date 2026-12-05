@@ -38,6 +38,18 @@ export type GalleryEligibilityEvidence = Readonly<{
   qualificationId?: string;
   qualificationEvidence?: AssetEvidenceReference;
   qualificationCoverageKey: string;
+  masterAuthority?: Readonly<{ tenantId: string; masterId: string; versionRef: string }>;
+  rightsAuthority?: Readonly<{
+    tenantId: string;
+    assessmentId: string;
+    decisionAuthorityReference: string;
+    decisionVersion: number;
+  }>;
+  qualificationAuthority?: Readonly<{
+    tenantId: string;
+    qualificationId: string;
+    qualificationVersion?: string;
+  }>;
 }>;
 
 export type PersistedGalleryEligibility = Readonly<{
@@ -139,6 +151,22 @@ export class GalleryEligibilityService {
           qualificationId: qualificationRecord?.qualificationId,
           qualificationEvidence: qualificationRecord?.value.provenance,
           qualificationCoverageKey: coverageKey,
+          masterAuthority: Object.freeze({
+            tenantId: lineage.version.tenantId,
+            masterId: lineage.version.masterId,
+            versionRef: lineage.version.versionRef,
+          }),
+          rightsAuthority: rightsRecord ? Object.freeze({
+            tenantId: rightsRecord.value.tenantId,
+            assessmentId: rightsRecord.assessmentId,
+            decisionAuthorityReference: rightsRecord.value.decisionAuthorityReference,
+            decisionVersion: rightsRecord.value.decisionVersion,
+          }) : undefined,
+          qualificationAuthority: qualificationRecord ? Object.freeze({
+            tenantId: qualificationRecord.value.tenantId,
+            qualificationId: qualificationRecord.qualificationId,
+            qualificationVersion: qualificationRecord.value.qualificationVersion,
+          }) : undefined,
         }),
       }),
     });

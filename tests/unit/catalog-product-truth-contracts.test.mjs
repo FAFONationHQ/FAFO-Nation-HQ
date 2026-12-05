@@ -23,6 +23,11 @@ import {
   sameCanonicalIdentity,
 } from "../../lib/foundation/product-truth.ts";
 import { projectCustomerPresentation } from "../../lib/gallery/customer-presentation-projection.ts";
+import {
+  f10CustomerPresentationEvidence,
+  f10CustomerPresentationNegativeEvidence,
+  f11SourceNativeProvenanceSources,
+} from "../fixtures/f10-customer-presentation-evidence.mjs";
 
 const ref = (authority, id, version = "1") => Object.freeze({ authority, id, version });
 const identity = (id, version = "definition-v1", tenantId = "tenant-a") => Object.freeze({ tenantId, id, version });
@@ -192,6 +197,25 @@ const presentationInput = () => ({
   },
 });
 
+assert.equal(f10CustomerPresentationEvidence.lineage.asset.identity.assetId, artworkIdentity.assetId);
+assert.equal(f10CustomerPresentationEvidence.publication.history[0].authorityId, "publication-a");
+assert.deepEqual(Object.keys(f10CustomerPresentationNegativeEvidence), [
+  "missing", "mismatched", "stale", "conflicting", "crossTenant",
+]);
+
+test("F11 fixtures keep source authority versions distinct from persistence and evidence references", () => {
+  assert.equal(f10CustomerPresentationEvidence.lineage.version.version, 3);
+  assert.equal(f10CustomerPresentationEvidence.lineage.asset.provenance.evidenceReference, "asset-lineage-evidence");
+  assert.equal(f11SourceNativeProvenanceSources.master.versionRef, "master-a-v3");
+  assert.equal(f11SourceNativeProvenanceSources.rights.decisionVersion, 1);
+  assert.equal(f11SourceNativeProvenanceSources.assetBinding.bindingVersion, 2);
+  assert.equal(f11SourceNativeProvenanceSources.qualificationAuthority.authorityVersion, 4);
+  assert.equal(f11SourceNativeProvenanceSources.publication.resultingVersion, 1);
+  assert.equal(f11SourceNativeProvenanceSources.presentation.resultingVersion, 1);
+  assert.equal(Object.hasOwn(f11SourceNativeProvenanceSources.assetBinding, "assetVersion"), false);
+  assert.equal(Object.hasOwn(f11SourceNativeProvenanceSources.qualificationAuthority, "qualificationPersistenceVersion"), false);
+});
+
 const deferredBehavioralAcceptanceScenarios = Object.freeze([
   "production Gallery eligibility reader supplies durable authority evidence",
   "production Gallery publication reader supplies durable authority evidence",
@@ -249,6 +273,22 @@ const allowCandidates = (value = candidate()) => Object.freeze({
 
 const authoritativePresentation = projectCustomerPresentation(presentationInput());
 assert.equal(authoritativePresentation.ok, true);
+const authoritativeOrchestrationEvidence = Object.freeze({
+  ...f10CustomerPresentationEvidence,
+  rights: Object.freeze({ assessmentId: "rights-a", value: f10CustomerPresentationEvidence.rights }),
+  qualification: Object.freeze({
+    qualificationId: "qualification-a",
+    coverageKey: f10CustomerPresentationEvidence.eligibility.evidence.qualificationCoverageKey,
+    value: f10CustomerPresentationEvidence.qualification,
+  }),
+});
+const authoritativePresentationWithEvidence = Object.freeze({
+  ok: true,
+  value: Object.freeze({
+    presentation: authoritativePresentation.value,
+    evidence: authoritativeOrchestrationEvidence,
+  }),
+});
 
 function adapterFixture(overrides = {}) {
   const calls = [];
@@ -410,8 +450,6 @@ const galleryEvidence = (name) => Object.freeze({
   recordedAt: "2026-11-28T08:00:00.000Z",
 });
 
-const resolvedGalleryEvidence = (name) => ref(`${name}-authority`, `${name}-evidence`, "1");
-
 const candidateEnumerationRelationship = () => Object.freeze({
   product: Object.freeze({ identity: identity("product-a"), persistenceVersion: 1 }),
   variant: Object.freeze({ identity: identity("variant-a"), persistenceVersion: 1 }),
@@ -530,16 +568,62 @@ const galleryAssetLineageFor = (asset) => Object.freeze({
   asset: Object.freeze({
     ...galleryAssetLineage.asset,
     identity: Object.freeze({ ...artworkIdentity, assetId: asset }),
-    provenance: galleryEvidence(`asset-lineage-${asset}`),
+    provenance: galleryEvidence(asset === "asset-a" ? "asset-lineage" : "asset-b-lineage"),
   }),
 });
 
-const evidenceProvenanceResolver = Object.freeze({
-  resolveEvidence(value) {
-    if (!value) return undefined;
-    return ref(value.authorityReference, value.evidenceReference, "1");
-  },
+const assetAuthoritySnapshotFor = (value, overrides = {}) => {
+  const bindingId = overrides.bindingId ?? `binding-${value.artworkLineage.exactAsset.id}`;
+  const binding = Object.freeze({
+    tenantId: value.artworkLineage.tenantId,
+    bindingId,
+    masterId: value.artworkLineage.artworkMaster.id,
+    masterVersion: value.artworkLineage.artworkMasterPersistenceVersion,
+    assetId: value.artworkLineage.exactAsset.id,
+    state: "ACTIVE",
+    version: 2,
+    createdAt: "2026-11-28T08:00:00.000Z",
+    updatedAt: "2026-11-28T08:02:00.000Z",
+    ...overrides.binding,
+  });
+  return Object.freeze({
+    binding,
+    history: Object.freeze([Object.freeze({
+      tenantId: binding.tenantId,
+      bindingId: binding.bindingId,
+      masterId: binding.masterId,
+      masterVersion: binding.masterVersion,
+      assetId: binding.assetId,
+      eventId: `binding-event-${binding.assetId}`,
+      operationId: `binding-operation-${binding.assetId}`,
+      requestFingerprint: `binding-fingerprint-${binding.assetId}`,
+      subjectId: "catalog-reader-a",
+      action: "ESTABLISH",
+      resultingState: binding.state,
+      resultingVersion: binding.version,
+      provenance: galleryEvidence("asset-binding"),
+      createdAt: "2026-11-28T08:02:00.000Z",
+      ...overrides.event,
+    })]),
+  });
+};
+
+const qualificationAuthorityFor = (value, overrides = {}) => Object.freeze({
+  tenantId: value.artworkLineage.tenantId,
+  authorityId: `qualification-authority-${value.qualification.decision.decisionId}`,
+  version: 4,
+  applicabilityScopeId: `scope-${value.qualification.decision.decisionId}`,
+  qualificationId: value.qualification.decision.decisionId,
+  qualificationPersistenceVersion: value.qualification.persistenceVersion,
+  lifecycle: "ACTIVE",
+  provenance: galleryEvidence("qualification-authority"),
+  createdAt: "2026-11-28T10:02:00.000Z",
+  ...overrides,
 });
+
+function candidatesFromRead(read) {
+  return read && !(read instanceof Error) && Array.isArray(read.candidates) ? read.candidates : [];
+}
 
 function candidateAuthorityAdapterFixture(overrides = {}) {
   const calls = [];
@@ -553,8 +637,16 @@ function candidateAuthorityAdapterFixture(overrides = {}) {
       authorityProvenance: Object.freeze([ref("gallery-reference-authority", "asset-a", "5")]),
     }),
     galleryLineage: Object.freeze({ ok: true, value: galleryAssetLineage }),
+    assetAuthorityBinding: undefined,
+    qualificationAuthority: undefined,
     ...overrides,
   };
+  const nativeCandidates = () => [
+    ...candidatesFromRead(defaults.artworkEnumeration),
+    ...candidatesFromRead(defaults.productEnumeration),
+  ];
+  const nativeCandidate = (key) => nativeCandidates().find((value) =>
+    JSON.stringify(value.qualification.decision.key) === JSON.stringify(key));
   const adapter = new ProductTruthCatalogCandidateAuthorityAdapter({
     enumeration: {
       async discoverQualificationCandidatesForArtwork(query, at) {
@@ -582,7 +674,34 @@ function candidateAuthorityAdapterFixture(overrides = {}) {
         return defaults.galleryLineage;
       },
     },
-    provenance: evidenceProvenanceResolver,
+    assetAuthorityBindings: {
+      async readCurrent(access, assetId) {
+        calls.push(["asset-authority-binding", access, assetId]);
+        if (defaults.assetAuthorityBinding instanceof Error) throw defaults.assetAuthorityBinding;
+        if (typeof defaults.assetAuthorityBinding === "function") {
+          return defaults.assetAuthorityBinding(access, assetId);
+        }
+        if (defaults.assetAuthorityBinding) return defaults.assetAuthorityBinding;
+        const value = nativeCandidates().find((item) => item.artworkLineage.exactAsset.id === assetId);
+        return value
+          ? Object.freeze({ ok: true, value: assetAuthoritySnapshotFor(value) })
+          : Object.freeze({ ok: false, code: "NOT_FOUND" });
+      },
+    },
+    qualificationAuthorities: {
+      async readCurrent(access, lookup) {
+        calls.push(["qualification-authority", access, lookup]);
+        if (defaults.qualificationAuthority instanceof Error) throw defaults.qualificationAuthority;
+        if (typeof defaults.qualificationAuthority === "function") {
+          return defaults.qualificationAuthority(access, lookup);
+        }
+        if (defaults.qualificationAuthority) return defaults.qualificationAuthority;
+        const value = nativeCandidate(lookup.key);
+        return value
+          ? Object.freeze({ ok: true, value: qualificationAuthorityFor(value) })
+          : Object.freeze({ ok: false, code: "NOT_FOUND" });
+      },
+    },
   });
   return Object.freeze({ adapter, calls });
 }
@@ -590,7 +709,8 @@ function candidateAuthorityAdapterFixture(overrides = {}) {
 function governedGalleryDependencies(overrides = {}) {
   const calls = [];
   const relationship = governedRelationship();
-  const enumeration = candidateEnumerationResult(qualificationCandidate(relationship));
+  const governedCandidate = qualificationCandidate(relationship);
+  const enumeration = candidateEnumerationResult(governedCandidate);
   const mappingRead = overrides.mappingRead ?? Object.freeze({
     status: "FOUND",
     mappings: Object.freeze([governedMapping()]),
@@ -609,6 +729,32 @@ function governedGalleryDependencies(overrides = {}) {
       },
     },
     bindingResolver,
+    assetAuthorityBindings: {
+      async readCurrent(access, assetId) {
+        calls.push(["asset-authority-binding", access, assetId]);
+        if (overrides.assetAuthorityBinding instanceof Error) throw overrides.assetAuthorityBinding;
+        if (typeof overrides.assetAuthorityBinding === "function") {
+          return overrides.assetAuthorityBinding(access, assetId);
+        }
+        return overrides.assetAuthorityBinding ?? Object.freeze({
+          ok: true,
+          value: assetAuthoritySnapshotFor(governedCandidate),
+        });
+      },
+    },
+    qualificationAuthorities: {
+      async readCurrent(access, lookup) {
+        calls.push(["qualification-authority", access, lookup]);
+        if (overrides.qualificationAuthority instanceof Error) throw overrides.qualificationAuthority;
+        if (typeof overrides.qualificationAuthority === "function") {
+          return overrides.qualificationAuthority(access, lookup);
+        }
+        return overrides.qualificationAuthority ?? Object.freeze({
+          ok: true,
+          value: qualificationAuthorityFor(governedCandidate),
+        });
+      },
+    },
   });
 }
 
@@ -1071,7 +1217,12 @@ test("candidate authority adapter performs exact artwork-first MOD-0046 enumerat
   assert.deepEqual(result.candidates[0].qualificationKey, compatibilityKey());
   assert.deepEqual(result.candidates[0].product, productFirstQuery);
   assert.deepEqual(result.candidates[0].artwork, artworkLineage);
-  assert.deepEqual(calls.map(([name]) => name), ["artwork-references", "artwork-enumeration"]);
+  assert.deepEqual(calls.map(([name]) => name), [
+    "artwork-references",
+    "artwork-enumeration",
+    "asset-authority-binding",
+    "qualification-authority",
+  ]);
   assert.deepEqual(calls[1][1], {
     tenantId: "tenant-a",
     artworkMaster: ref("NRDC-MOD-0016", "master-a", "master-a-v3"),
@@ -1088,9 +1239,106 @@ test("candidate authority adapter performs product-first enumeration with exact 
   assert.deepEqual(result.candidates[0].artwork, artworkLineage);
   assert.deepEqual(result.candidates[0].authorityProvenance, [
     ...qualificationAuthorityProvenance,
-    resolvedGalleryEvidence("asset-lineage"),
+    ref("gallery-asset-authority-binding", "binding-asset-a", "2"),
+    ref("qualification-authority", "qualification-authority-decision-a", "4"),
   ]);
-  assert.deepEqual(calls.map(([name]) => name), ["product-enumeration", "gallery-lineage"]);
+  assert.deepEqual(calls.map(([name]) => name), [
+    "product-enumeration",
+    "asset-authority-binding",
+    "qualification-authority",
+    "gallery-lineage",
+  ]);
+});
+
+test("F11 product-first conversion uses the exact asset source and rejects missing fabricated conflicting stale and cross-tenant authority", async () => {
+  const base = scopedQualificationCandidate({ suffix: "f11-asset" });
+  const withAsset = (exactAsset, keyAsset = exactAsset, overrides = {}) => Object.freeze({
+    ...base,
+    artworkLineage: Object.freeze({ ...base.artworkLineage, exactAsset }),
+    qualification: Object.freeze({
+      ...base.qualification,
+      decision: Object.freeze({
+        ...base.qualification.decision,
+        key: Object.freeze({ ...base.qualification.decision.key, exactAsset: keyAsset }),
+      }),
+    }),
+    ...overrides,
+  });
+  const missing = withAsset(Object.freeze({ ...base.artworkLineage.exactAsset, version: "" }));
+  const fabricated = withAsset(
+    Object.freeze({ ...base.artworkLineage.exactAsset, version: "fabricated-v99" }),
+    base.artworkLineage.exactAsset,
+  );
+  const stale = withAsset(base.artworkLineage.exactAsset, base.artworkLineage.exactAsset, {
+    disposition: "AUTHORITATIVE_DENIAL",
+  });
+  const crossTenant = Object.freeze({ ...base, artworkLineage: Object.freeze({ ...base.artworkLineage, tenantId: "tenant-b" }) });
+  const conflicting = Object.freeze({
+    disposition: "AUTHORITATIVE_ALLOW",
+    candidates: Object.freeze([base, Object.freeze({ ...base, disposition: "AUTHORITATIVE_DENIAL" })]),
+    reason: "CURRENT_COMPATIBLE_CANDIDATE",
+    authorityProvenance: base.authorityProvenance,
+  });
+  for (const productEnumeration of [
+    candidateEnumerationResult(missing),
+    candidateEnumerationResult(fabricated),
+    candidateEnumerationResult(stale, "AUTHORITATIVE_DENIAL"),
+    candidateEnumerationResult(crossTenant),
+    conflicting,
+  ]) {
+    const fixture = candidateAuthorityAdapterFixture({ productEnumeration });
+    assert.equal((await fixture.adapter.artworkForProduct(
+      context,
+      productFirstQuery,
+      relationshipReadContract(),
+    )).disposition, "AUTHORITATIVE_DENIAL");
+  }
+});
+
+test("F11 source-native F08/F09 authority rejects absent conflicting inactive insufficient tenant lineage and synthetic claims", async () => {
+  const base = qualificationCandidate();
+  const synthetic = qualificationCandidate(candidateEnumerationRelationship(), {
+    qualification: Object.freeze({
+      ...base.qualification,
+      decision: compatibilityDecision({
+        evidence: Object.freeze([qualificationEvidence({ source: "SYNTHETIC_TEST" })]),
+      }),
+      authority: Object.freeze({ compatible: true, reason: "CURRENT_COMPATIBLE" }),
+    }),
+  });
+  const cases = [
+    { assetAuthorityBinding: Object.freeze({ ok: false, code: "NOT_FOUND" }) },
+    { assetAuthorityBinding: Object.freeze({
+      ok: true,
+      value: assetAuthoritySnapshotFor(base, { event: { resultingVersion: 99 } }),
+    }) },
+    { qualificationAuthority: Object.freeze({
+      ok: true,
+      value: qualificationAuthorityFor(base, { lifecycle: "INVALIDATED" }),
+    }) },
+    { qualificationAuthority: Object.freeze({
+      ok: true,
+      value: qualificationAuthorityFor(base, { qualificationPersistenceVersion: 99 }),
+    }) },
+    { assetAuthorityBinding: Object.freeze({
+      ok: true,
+      value: assetAuthoritySnapshotFor(base, { binding: { tenantId: "tenant-b" } }),
+    }) },
+    { assetAuthorityBinding: Object.freeze({
+      ok: true,
+      value: assetAuthoritySnapshotFor(base, { binding: { masterId: "wrong-master" } }),
+    }) },
+    { productEnumeration: candidateEnumerationResult(synthetic) },
+  ];
+  for (const overrides of cases) {
+    const fixture = candidateAuthorityAdapterFixture(overrides);
+    const result = await fixture.adapter.artworkForProduct(
+      context,
+      productFirstQuery,
+      relationshipReadContract(),
+    );
+    assert.equal(result.disposition, "AUTHORITATIVE_DENIAL");
+  }
 });
 
 test("candidate authority adapter preserves negative and infrastructure dispositions", async () => {
@@ -1285,16 +1533,32 @@ test("Gallery eligibility adapter allows only exact purpose-scoped eligible evid
             rightsEvidence: galleryEvidence("eligibility-rights"),
             qualificationEvidence: galleryEvidence("eligibility-qualification"),
             qualificationCoverageKey: "synthetic-coverage-key",
+            rightsAssessmentId: "rights-a",
+            qualificationId: "qualification-a",
+            masterAuthority: Object.freeze({ tenantId: "tenant-a", masterId: "master-a", versionRef: "master-a-v3" }),
+            rightsAuthority: Object.freeze({ tenantId: "tenant-a", assessmentId: "rights-a", decisionAuthorityReference: "rights-authority-a", decisionVersion: 7 }),
+            qualificationAuthority: Object.freeze({ tenantId: "tenant-a", qualificationId: "qualification-a", qualificationVersion: "qualification-v9" }),
           }),
         }) });
       },
     },
-    provenance: evidenceProvenanceResolver,
   });
   const result = await adapter.readEligibility(context, candidate());
   assert.equal(result.disposition, "AUTHORITATIVE_ALLOW");
-  assert.ok(result.authorityProvenance.some(({ authority }) => authority === "eligibility-rights-authority"));
-  assert.deepEqual(dependencies.calls.map(([name]) => name), ["product-enumeration", "eligibility"]);
+  for (const expected of [
+    ref("gallery-asset-authority-binding", "binding-asset-a", "2"),
+    ref("qualification-authority", "qualification-authority-decision-a", "4"),
+    ref("NRDC-MOD-0016", "master-a", "master-a-v3"),
+    ref("rights-authority-a", "rights-a", "7"),
+  ]) {
+    assert.ok(result.authorityProvenance.some((value) => JSON.stringify(value) === JSON.stringify(expected)));
+  }
+  assert.deepEqual(dependencies.calls.map(([name]) => name), [
+    "product-enumeration",
+    "asset-authority-binding",
+    "qualification-authority",
+    "eligibility",
+  ]);
 });
 
 test("Gallery eligibility adapter preserves denial and rejects cross-tenant lineage", async () => {
@@ -1319,11 +1583,16 @@ test("Gallery eligibility adapter preserves denial and rejects cross-tenant line
             lineageEvidence: galleryEvidence("eligibility-lineage"),
             rightsEvidence: galleryEvidence("eligibility-rights"),
             qualificationEvidence: galleryEvidence("eligibility-qualification"),
+            qualificationCoverageKey: "synthetic-coverage-key",
+            rightsAssessmentId: "rights-a",
+            qualificationId: "qualification-a",
+            masterAuthority: Object.freeze({ tenantId: "tenant-a", masterId: "master-a", versionRef: "master-a-v3" }),
+            rightsAuthority: Object.freeze({ tenantId: "tenant-a", assessmentId: "rights-a", decisionAuthorityReference: "rights-authority-a", decisionVersion: 7 }),
+            qualificationAuthority: Object.freeze({ tenantId: "tenant-a", qualificationId: "qualification-a", qualificationVersion: "qualification-v9" }),
           }),
         }) });
       },
     },
-    provenance: evidenceProvenanceResolver,
   });
   assert.equal((await adapter.readEligibility(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
   assert.equal((await adapter.readEligibility(context, candidate({
@@ -1332,27 +1601,98 @@ test("Gallery eligibility adapter preserves denial and rejects cross-tenant line
   assert.equal(eligibilityCalls, 1);
 });
 
+test("F11 Gallery eligibility conversion requires native owning records and rejects missing fabricated stale conflicting and cross-tenant authority", async () => {
+  const baseEvidence = Object.freeze({
+    tenantId: "tenant-a",
+    masterId: "master-a",
+    masterVersion: 3,
+    masterVersionRef: "master-a-v3",
+    assetId: "asset-a",
+    lineageEvidence: Object.freeze({ ...galleryEvidence("eligibility-lineage"), version: "fabricated-v99" }),
+    rightsEvidence: galleryEvidence("eligibility-rights"),
+    qualificationEvidence: galleryEvidence("eligibility-qualification"),
+    qualificationCoverageKey: "synthetic-coverage-key",
+    rightsAssessmentId: "rights-a",
+    qualificationId: "qualification-a",
+    masterAuthority: Object.freeze({ tenantId: "tenant-a", masterId: "master-a", versionRef: "master-a-v3" }),
+    rightsAuthority: Object.freeze({ tenantId: "tenant-a", assessmentId: "rights-a", decisionAuthorityReference: "rights-authority-a", decisionVersion: 7 }),
+    qualificationAuthority: Object.freeze({ tenantId: "tenant-a", qualificationId: "qualification-a", qualificationVersion: "qualification-v9" }),
+  });
+  const cases = [
+    Object.freeze({ ...baseEvidence, qualificationAuthority: Object.freeze({ ...baseEvidence.qualificationAuthority, qualificationVersion: undefined }) }),
+    Object.freeze({ ...baseEvidence, rightsAuthority: Object.freeze({ ...baseEvidence.rightsAuthority, decisionVersion: 0 }) }),
+    Object.freeze({ ...baseEvidence, masterAuthority: Object.freeze({ ...baseEvidence.masterAuthority, tenantId: "tenant-b" }) }),
+    Object.freeze({ ...baseEvidence, masterAuthority: Object.freeze({ ...baseEvidence.masterAuthority, masterId: "wrong-master" }) }),
+    Object.freeze({ ...baseEvidence, masterAuthority: Object.freeze({ ...baseEvidence.masterAuthority, versionRef: "wrong-version" }) }),
+    Object.freeze({ ...baseEvidence, rightsAuthority: Object.freeze({ ...baseEvidence.rightsAuthority, assessmentId: "wrong-rights" }) }),
+    Object.freeze({ ...baseEvidence, qualificationAuthority: Object.freeze({ ...baseEvidence.qualificationAuthority, qualificationId: "wrong-qualification" }) }),
+    Object.freeze({ ...baseEvidence, rightsAuthority: Object.freeze({ ...baseEvidence.rightsAuthority, decisionAuthorityReference: " " }) }),
+    Object.freeze({ ...baseEvidence, qualificationAuthority: Object.freeze({ ...baseEvidence.qualificationAuthority, qualificationVersion: " " }) }),
+  ];
+  for (const evidenceValue of cases) {
+    const dependencies = governedGalleryDependencies();
+    const adapter = new ProductTruthCatalogGalleryEligibilityAuthorityAdapter({
+      ...dependencies,
+      eligibility: { async evaluateForPurpose() { return Object.freeze({ ok: true, value: Object.freeze({
+        identity: artworkIdentity,
+        product: governedBinding,
+        purpose: "CUSTOMER_PRESENTATION",
+        decision: Object.freeze({ status: "ELIGIBLE", eligible: true }),
+        evidence: evidenceValue,
+      }) }); } },
+    });
+    assert.equal((await adapter.readEligibility(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
+  }
+  for (const mapping of [governedMapping({ lifecycle: "STALE" }), governedMapping({ lifecycle: "CONFLICTING" })]) {
+    const dependencies = governedGalleryDependencies({ mappingRead: Object.freeze({ status: "FOUND", mappings: Object.freeze([mapping]) }) });
+    const adapter = new ProductTruthCatalogGalleryEligibilityAuthorityAdapter({
+      ...dependencies,
+      eligibility: { async evaluateForPurpose() { throw new Error("must not run"); } },
+    });
+    assert.equal((await adapter.readEligibility(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
+  }
+});
+
 test("publication adapter independently enforces exact published authority", async () => {
-  const history = Object.freeze([Object.freeze({ provenance: galleryEvidence("publication") })]);
+  const history = Object.freeze([Object.freeze({
+    tenantId: "tenant-a",
+    eventId: "publication-event-a",
+    authorityId: "publication-a",
+    masterId: "master-a",
+    masterVersion: 3,
+    assetId: "asset-a",
+    operationId: "publication-operation-a",
+    requestFingerprint: "publication-fingerprint-a",
+    subjectId: "operator-a",
+    action: "PUBLISH",
+    resultingState: "PUBLISHED",
+    resultingVersion: 4,
+    provenance: galleryEvidence("publication"),
+    createdAt: evaluatedAt,
+  })]);
   const publishedView = Object.freeze({
     established: true,
     state: "PUBLISHED",
     authority: Object.freeze({
       tenantId: "tenant-a",
+      authorityId: "publication-a",
       masterId: "master-a",
       masterVersion: 3,
       assetId: "asset-a",
       state: "PUBLISHED",
+      version: 4,
+      createdAt: evaluatedAt,
+      updatedAt: evaluatedAt,
     }),
     history,
   });
   const adapter = new ProductTruthCatalogGalleryPublicationAuthorityAdapter({
     publication: { async read() { return Object.freeze({ ok: true, value: publishedView }); } },
-    provenance: evidenceProvenanceResolver,
   });
   const allowed = await adapter.readPublication(context, candidate());
   assert.equal(allowed.disposition, "AUTHORITATIVE_ALLOW");
-  assert.ok(allowed.authorityProvenance.some(({ authority }) => authority === "publication-authority"));
+  assert.ok(allowed.authorityProvenance.some((value) =>
+    JSON.stringify(value) === JSON.stringify(ref("publication-a", "publication-event-a", "4"))));
 
   for (const state of ["NOT_PUBLISHED", "WITHDRAWN"]) {
     const deniedAdapter = new ProductTruthCatalogGalleryPublicationAuthorityAdapter({
@@ -1361,7 +1701,6 @@ test("publication adapter independently enforces exact published authority", asy
         state,
         authority: Object.freeze({ ...publishedView.authority, state }),
       }) }); } },
-      provenance: evidenceProvenanceResolver,
     });
     assert.equal((await deniedAdapter.readPublication(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
   }
@@ -1375,81 +1714,178 @@ test("publication adapter keeps absence infrastructure and malformed authority d
   ]) {
     const adapter = new ProductTruthCatalogGalleryPublicationAuthorityAdapter({
       publication: { async read() { return Object.freeze({ ok: false, code }); } },
-      provenance: evidenceProvenanceResolver,
     });
     assert.equal((await adapter.readPublication(context, candidate())).disposition, disposition);
   }
 });
 
-test("customer presentation adapter reuses orchestration with governed binding and exact lineage", async () => {
+test("F11 publication conversion uses its governing event and rejects missing fabricated conflicting stale and cross-tenant authority", async () => {
+  const base = structuredClone(f10CustomerPresentationEvidence.publication);
+  const cases = [
+    { ...base, history: [{ ...base.history[0], eventId: "" }] },
+    { ...base, history: [{ ...base.history[0], resultingVersion: 99, provenance: { ...base.history[0].provenance, version: "99" } }] },
+    { ...base, history: [...base.history, { ...base.history[0], eventId: "conflict", resultingState: "WITHDRAWN" }] },
+    { ...base, state: "WITHDRAWN", authority: { ...base.authority, state: "WITHDRAWN" } },
+    { ...base, authority: { ...base.authority, tenantId: "tenant-b" }, history: [{ ...base.history[0], tenantId: "tenant-b" }] },
+  ];
+  for (const view of cases) {
+    const adapter = new ProductTruthCatalogGalleryPublicationAuthorityAdapter({
+      publication: { async read() { return Object.freeze({ ok: true, value: Object.freeze(view) }); } },
+    });
+    assert.equal((await adapter.readPublication(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
+  }
+});
+
+test("F10 Catalog presentation adapter consumes atomic orchestration evidence with no secondary provenance read", async () => {
   const dependencies = governedGalleryDependencies();
   const adapter = new ProductTruthCatalogCustomerPresentationAuthorityAdapter({
     ...dependencies,
     presentation: {
-      async project(input) {
+      async projectWithEvidence(input) {
         dependencies.calls.push(["presentation", input]);
-        return authoritativePresentation;
-      },
-    },
-    provenance: {
-      async readPresentationProvenance() {
-        return Object.freeze({
-          disposition: "AUTHORITATIVE_ALLOW",
-          authorityProvenance: presentationAuthorityProvenance,
-        });
+        return authoritativePresentationWithEvidence;
       },
     },
   });
   const result = await adapter.readPresentation(context, candidate());
   assert.equal(result.disposition, "AUTHORITATIVE_ALLOW");
   assert.equal(result.presentation.presentationId, "presentation-a");
-  assert.ok(result.authorityProvenance.some(({ authority }) => authority === "gallery-presentation"));
-  assert.deepEqual(dependencies.calls.map(([name]) => name), ["product-enumeration", "presentation"]);
-  assert.deepEqual(dependencies.calls[1][1].product, governedBinding);
+  for (const authority of [
+    ref("gallery-asset-authority-binding", "binding-asset-a", "2"),
+    ref("qualification-authority", "qualification-authority-decision-a", "4"),
+    ref("NRDC-MOD-0016", "master-a", "master-a-v3"),
+    ref("human-rights-authority", "rights-a", "1"),
+    ref("publication-a", "publication-event-a", "1"),
+    ref("presentation-a", "presentation-event-a", "1"),
+  ]) {
+    assert.ok(result.authorityProvenance.some((value) => JSON.stringify(value) === JSON.stringify(authority)));
+  }
+  assert.deepEqual(dependencies.calls.map(([name]) => name), [
+    "product-enumeration",
+    "asset-authority-binding",
+    "qualification-authority",
+    "presentation",
+  ]);
+  assert.deepEqual(dependencies.calls[3][1].product, governedBinding);
+  assert.doesNotMatch(ProductTruthCatalogCustomerPresentationAuthorityAdapter.toString(), /readPresentationProvenance/);
 });
 
 test("customer presentation adapter rejects lineage mismatch and missing provenance", async () => {
-  for (const [projected, provenance] of [
-    [Object.freeze({ ok: true, value: Object.freeze({
-      ...authoritativePresentation.value,
-      lineage: Object.freeze({ ...authoritativePresentation.value.lineage, assetId: "asset-b" }),
-    }) }), Object.freeze({ disposition: "AUTHORITATIVE_ALLOW", authorityProvenance: presentationAuthorityProvenance })],
-    [authoritativePresentation, Object.freeze({ disposition: "AUTHORITATIVE_ALLOW", authorityProvenance: Object.freeze([]) })],
+  for (const projected of [
+    Object.freeze({ ok: true, value: Object.freeze({
+      ...authoritativePresentationWithEvidence.value,
+      presentation: Object.freeze({
+        ...authoritativePresentation.value,
+        lineage: Object.freeze({ ...authoritativePresentation.value.lineage, assetId: "asset-b" }),
+      }),
+    }) }),
+    Object.freeze({ ok: true, value: Object.freeze({
+      ...authoritativePresentationWithEvidence.value,
+      evidence: Object.freeze({
+        ...authoritativeOrchestrationEvidence,
+        presentation: Object.freeze({ ...authoritativeOrchestrationEvidence.presentation, history: Object.freeze([]) }),
+      }),
+    }) }),
   ]) {
     const dependencies = governedGalleryDependencies();
     const adapter = new ProductTruthCatalogCustomerPresentationAuthorityAdapter({
       ...dependencies,
-      presentation: { async project() { return projected; } },
-      provenance: { async readPresentationProvenance() { return provenance; } },
+      presentation: { async projectWithEvidence() { return projected; } },
     });
     assert.equal((await adapter.readPresentation(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
   }
 });
 
-test("governed mapping denial blocks downstream Gallery adapters before predecessor calls", async () => {
-  for (const mapping of [
-    governedMapping({ lifecycle: "STALE" }),
-    governedMapping({ lifecycle: "WITHDRAWN" }),
-    governedMapping({ evidence: Object.freeze([governedMappingEvidence({ state: "CONFLICTING" })]) }),
-  ]) {
-    const dependencies = governedGalleryDependencies({
-      mappingRead: Object.freeze({ status: "FOUND", mappings: Object.freeze([mapping]) }),
-    });
-    let calls = 0;
-    const adapter = new ProductTruthCatalogGalleryEligibilityAuthorityAdapter({
+test("F11 customer-presentation conversion uses atomic owning records and rejects missing fabricated conflicting stale and cross-tenant authority", async () => {
+  const base = authoritativeOrchestrationEvidence;
+  const cases = [
+    Object.freeze({ ...base, qualification: Object.freeze({ ...base.qualification, value: Object.freeze({ ...base.qualification.value, qualificationVersion: undefined }) }) }),
+    Object.freeze({ ...base, qualification: Object.freeze({ ...base.qualification, value: Object.freeze({ ...base.qualification.value, qualificationVersion: undefined, provenance: Object.freeze({ ...base.qualification.value.provenance, version: "fabricated-v99" }) }) }) }),
+    Object.freeze({ ...base, publication: Object.freeze({ ...base.publication, history: Object.freeze([...base.publication.history, Object.freeze({ ...base.publication.history[0], eventId: "conflict", resultingState: "WITHDRAWN" })]) }) }),
+    Object.freeze({ ...base, qualification: Object.freeze({ ...base.qualification, value: Object.freeze({ ...base.qualification.value, status: "SUPERSEDED" }) }) }),
+    Object.freeze({ ...base, presentation: Object.freeze({ ...base.presentation, history: Object.freeze([Object.freeze({ ...base.presentation.history[0], tenantId: "tenant-b" })]) }) }),
+  ];
+  for (const evidenceValue of cases) {
+    const dependencies = governedGalleryDependencies();
+    const adapter = new ProductTruthCatalogCustomerPresentationAuthorityAdapter({
       ...dependencies,
-      eligibility: { async evaluateForPurpose() { calls += 1; throw new Error("must not run"); } },
-      provenance: evidenceProvenanceResolver,
+      presentation: { async projectWithEvidence() { return Object.freeze({
+        ok: true,
+        value: Object.freeze({ presentation: authoritativePresentation.value, evidence: evidenceValue }),
+      }); } },
     });
-    assert.equal((await adapter.readEligibility(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
-    assert.equal(calls, 0);
+    assert.equal((await adapter.readPresentation(context, candidate())).disposition, "AUTHORITATIVE_DENIAL");
+  }
+});
+
+test("governed mapping failures block both downstream Gallery adapters before predecessor calls", async () => {
+  const cases = [
+    [{ status: "NOT_FOUND", mappings: [] }, "CANONICAL_ABSENCE"],
+    [{ status: "UNAVAILABLE", mappings: [] }, "INFRASTRUCTURE_UNAVAILABLE"],
+    [{
+      status: "FOUND",
+      mappings: [
+        governedMapping(),
+        governedMapping(),
+      ],
+    }, "AUTHORITATIVE_DENIAL"],
+    [{
+      status: "FOUND",
+      mappings: [governedMapping({
+        evidence: Object.freeze([governedMappingEvidence({
+          observedAt: new Date(Date.parse(context.evaluatedAt) + 86400000).toISOString(),
+          freshUntil: new Date(Date.parse(context.evaluatedAt) + 172800000).toISOString(),
+        })]),
+      })],
+    }, "AUTHORITATIVE_DENIAL"],
+    ...[
+      governedMapping({ lifecycle: "STALE" }),
+      governedMapping({ lifecycle: "WITHDRAWN" }),
+      governedMapping({ evidence: Object.freeze([governedMappingEvidence({ state: "CONFLICTING" })]) }),
+      governedMapping({ evidence: Object.freeze([governedMappingEvidence({ source: "SYNTHETIC_TEST" })]) }),
+      governedMapping({ dependencyProvenance: Object.freeze([]) }),
+      governedMapping({ applicability: Object.freeze([]) }),
+    ].map((mapping) => [
+      { status: "FOUND", mappings: [mapping] },
+      "AUTHORITATIVE_DENIAL",
+    ]),
+  ];
+
+  for (const [mappingRead, expected] of cases) {
+    const dependencies = governedGalleryDependencies({ mappingRead });
+    let eligibilityCalls = 0;
+    let presentationCalls = 0;
+
+    const eligibility = new ProductTruthCatalogGalleryEligibilityAuthorityAdapter({
+      ...dependencies,
+      eligibility: {
+        async evaluateForPurpose() {
+          eligibilityCalls += 1;
+          throw new Error("must not run");
+        },
+      },
+    });
+
+    const presentation = new ProductTruthCatalogCustomerPresentationAuthorityAdapter({
+      ...dependencies,
+      presentation: {
+        async projectWithEvidence() {
+          presentationCalls += 1;
+          throw new Error("must not run");
+        },
+      },
+    });
+
+    assert.equal((await eligibility.readEligibility(context, candidate())).disposition, expected);
+    assert.equal((await presentation.readPresentation(context, candidate())).disposition, expected);
+    assert.equal(eligibilityCalls, 0);
+    assert.equal(presentationCalls, 0);
   }
 });
 
 test("Gallery adapter infrastructure failures remain unavailable and never become absence", async () => {
   const publication = new ProductTruthCatalogGalleryPublicationAuthorityAdapter({
     publication: { async read() { throw new Error("synthetic publication outage"); } },
-    provenance: evidenceProvenanceResolver,
   });
   assert.equal((await publication.readPublication(context, candidate())).disposition, "INFRASTRUCTURE_UNAVAILABLE");
 
@@ -1463,8 +1899,7 @@ test("Gallery adapter infrastructure failures remain unavailable and never becom
   });
   const presentation = new ProductTruthCatalogCustomerPresentationAuthorityAdapter({
     ...dependencies,
-    presentation: { async project() { throw new Error("must not run"); } },
-    provenance: { async readPresentationProvenance() { throw new Error("must not run"); } },
+    presentation: { async projectWithEvidence() { throw new Error("must not run"); } },
   });
   assert.equal((await presentation.readPresentation(context, candidate())).disposition, "INFRASTRUCTURE_UNAVAILABLE");
 });
@@ -1473,14 +1908,558 @@ test("all Gallery adapter outputs remain free of downstream commercial authority
   const dependencies = governedGalleryDependencies();
   const presentation = new ProductTruthCatalogCustomerPresentationAuthorityAdapter({
     ...dependencies,
-    presentation: { async project() { return authoritativePresentation; } },
-    provenance: { async readPresentationProvenance() { return Object.freeze({
-      disposition: "AUTHORITATIVE_ALLOW",
-      authorityProvenance: presentationAuthorityProvenance,
-    }); } },
+    presentation: { async projectWithEvidence() { return authoritativePresentationWithEvidence; } },
   });
   const serialized = JSON.stringify(await presentation.readPresentation(context, candidate()));
   for (const authority of ["price", "inventory", "checkout", "commercialAvailability", "productionAuthorized"]) {
     assert.equal(serialized.includes(authority), false);
+  }
+});
+
+
+test("production runtime rejects cross-tenant discovery before persistence", async () => {
+  const { composeCatalogProductionRuntime } = await import(
+    "../../lib/foundation/catalog-production-runtime.ts"
+  );
+  const { PrismaClient } = await import("@prisma/client");
+  const client = new PrismaClient();
+
+  try {
+    const runtime = composeCatalogProductionRuntime(client);
+    const foreignContext = { ...context, tenantId: "tenant-b" };
+
+    const artwork = await runtime.discoverProductsForArtwork(
+      foreignContext, artworkFirstQuery,
+    );
+    const product = await runtime.discoverArtworkForProduct(
+      foreignContext, productFirstQuery,
+    );
+
+    for (const result of [artwork, product]) {
+      assert.equal(result.disposition, "AUTHORITATIVE_DENIAL");
+      assert.deepEqual(result.matches, []);
+      assert.deepEqual(result.authorityBoundary, nonCommercialBoundary);
+    }
+  } finally {
+    await client.$disconnect();
+  }
+});
+
+test("production mapping reader explicitly reports unavailable authority", async () => {
+  const { unavailableCommercialMappingReader } = await import(
+    "../../lib/foundation/catalog-runtime-readers.ts"
+  );
+
+  assert.deepEqual(await unavailableCommercialMappingReader.readMappings({
+    tenantId: context.tenantId,
+    productId: productFirstQuery.product.id,
+  }), {
+    status: "UNAVAILABLE",
+    mappings: [],
+  });
+});
+
+test("production artwork reader preserves source failure dispositions and tenant isolation", async () => {
+  const { composeCatalogArtworkReferenceReader } = await import(
+    "../../lib/foundation/catalog-runtime-readers.ts"
+  );
+
+  for (const disposition of [
+    "CANONICAL_ABSENCE",
+    "AUTHORITATIVE_DENIAL",
+    "INFRASTRUCTURE_UNAVAILABLE",
+  ]) {
+    const calls = [];
+    const reader = composeCatalogArtworkReferenceReader({
+      async discoverArtworkAuthorityReferences(query) {
+        calls.push(query);
+        return {
+          disposition,
+          references: [],
+          authorityProvenance: [],
+        };
+      },
+    });
+
+    const result = await reader.readReferences(context, artworkFirstQuery);
+    assert.equal(result.disposition, disposition);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], {
+      tenantId: context.tenantId,
+      artworkMasterId: artworkFirstQuery.lineage.identity.productionMasterId,
+      artworkMasterReferenceVersion: artworkFirstQuery.lineage.identity.productionMasterVersion,
+      artworkMasterPersistenceVersion: artworkFirstQuery.lineage.masterVersion,
+      exactAssetId: artworkFirstQuery.lineage.identity.assetId,
+    });
+
+    const denied = await reader.readReferences(
+      { ...context, tenantId: "tenant-b" }, artworkFirstQuery,
+    );
+    assert.equal(denied.disposition, "AUTHORITATIVE_DENIAL");
+    assert.equal(calls.length, 1);
+  }
+});
+
+
+test("governed fallback preserves canonical precedence", async () => {
+  const { resolveGovernedStaticFallback } = await import(
+    "../../lib/catalog/governed-static-fallback.ts"
+  );
+
+  for (const canonical of dispositionFixtures) {
+    if (canonical.disposition === "CANONICAL_ABSENCE") continue;
+
+    let calls = 0;
+
+    const result = await resolveGovernedStaticFallback(canonical, [
+      context,
+      { direction: "ARTWORK_FIRST", query: artworkFirstQuery },
+      { async readMappings() { calls++; return []; } },
+      { getPublishedProduct() { throw new Error("Unexpected lookup"); } },
+      { async verifyApproval() { throw new Error("Unexpected approval"); } },
+    ]);
+
+    assert.equal(calls, 0);
+    assert.equal(result.source, "CANONICAL");
+    assert.equal(result.canonical, canonical);
+    assert.equal(Object.hasOwn(result, "presentation"), false);
+    assert.deepEqual(result.canonical.authorityBoundary, nonCommercialBoundary);
+  }
+});
+
+test("governed fallback suppresses negative and insufficient authority", async () => {
+  const { resolveGovernedStaticFallback } = await import(
+    "../../lib/catalog/governed-static-fallback.ts"
+  );
+
+  const denied = dispositionFixtures.find(
+    ({ disposition }) => disposition === "AUTHORITATIVE_DENIAL",
+  );
+
+  for (const reason of [
+    "NEGATIVE", "STALE", "WITHDRAWN",
+    "CONFLICTING", "INSUFFICIENT_AUTHORITY_EVIDENCE",
+  ]) {
+    const canonical = Object.freeze({ ...denied, reason });
+    let calls = 0;
+
+    const result = await resolveGovernedStaticFallback(canonical, [
+      context,
+      { direction: "ARTWORK_FIRST", query: artworkFirstQuery },
+      { async readMappings() { calls++; return []; } },
+      { getPublishedProduct() { throw new Error("Unexpected lookup"); } },
+      { async verifyApproval() { throw new Error("Unexpected approval"); } },
+    ]);
+
+    assert.equal(calls, 0);
+    assert.equal(result.source, "CANONICAL");
+    assert.equal(result.canonical, canonical);
+  }
+});
+
+test("governed fallback rejects arbitrary presentation callbacks", async () => {
+  const { resolveGovernedStaticFallback } = await import(
+    "../../lib/catalog/governed-static-fallback.ts"
+  );
+
+  const canonical = dispositionFixtures.find(
+    ({ disposition }) => disposition === "CANONICAL_ABSENCE",
+  );
+
+  let calls = 0;
+
+  const result = await resolveGovernedStaticFallback(canonical, async () => {
+    calls++;
+    return { title: "Unauthorized presentation" };
+  });
+
+  assert.equal(calls, 0);
+  assert.equal(result.source, "CANONICAL");
+  assert.equal(result.canonical, canonical);
+  assert.equal(Object.hasOwn(result, "presentation"), false);
+  assert.deepEqual(result.canonical.matches, []);
+  assert.deepEqual(result.canonical.authorityBoundary, nonCommercialBoundary);
+});
+
+test("governed fallback preserves absence when approved presentation is missing", async () => {
+  const { resolveGovernedStaticFallback } = await import(
+    "../../lib/catalog/governed-static-fallback.ts"
+  );
+
+  const canonical = dispositionFixtures.find(
+    ({ disposition }) => disposition === "CANONICAL_ABSENCE",
+  );
+
+  const result = await resolveGovernedStaticFallback(canonical);
+
+  assert.equal(result.source, "CANONICAL");
+  assert.equal(result.canonical, canonical);
+  assert.equal(Object.hasOwn(result, "presentation"), false);
+});
+
+test("governed fallback fails closed when presentation reader fails", async () => {
+  const { resolveGovernedStaticFallback } = await import(
+    "../../lib/catalog/governed-static-fallback.ts"
+  );
+
+  const canonical = dispositionFixtures.find(
+    ({ disposition }) => disposition === "CANONICAL_ABSENCE",
+  );
+
+  let calls = 0;
+
+  const result = await resolveGovernedStaticFallback(canonical, [
+    { ...context, evaluatedAt: "2026-11-28T12:00:00.000Z" },
+    { direction: "ARTWORK_FIRST", query: artworkFirstQuery },
+    { async readMappings() {
+      calls++;
+      throw new Error("Synthetic reader failure");
+    } },
+    { getPublishedProduct() { throw new Error("Unexpected lookup"); } },
+    { async verifyApproval() { return true; } },
+  ]);
+
+  assert.equal(calls, 1);
+  assert.equal(result.source, "CANONICAL");
+  assert.equal(result.canonical, canonical);
+  assert.equal(Object.hasOwn(result, "presentation"), false);
+});
+
+test("static mapping requires exact approved presentation scope", async () => {
+  const { readGovernedStaticPresentation } = await import(
+    "../../lib/catalog/governed-static-mapping.ts"
+  );
+
+  const access = {
+    ...context,
+    evaluatedAt: "2026-11-28T12:00:00.000Z",
+  };
+
+  const approvalVerifier = { async verifyApproval() { return true; } };
+
+  const scopes = [
+    { direction: "ARTWORK_FIRST", query: artworkFirstQuery },
+    { direction: "PRODUCT_FIRST", query: productFirstQuery },
+  ];
+
+  for (const scope of scopes) {
+    const mapping = {
+      tenantId: access.tenantId,
+      scope,
+      staticSlug: "test-only-product",
+      mappingAuthority: ref("test-mapping", "mapping-a", "1"),
+      approvalEvidence: ref("test-approval", "approval-a", "1"),
+      lifecycle: "ACTIVE",
+      source: "AUTHORITATIVE",
+      observedAt: "2026-11-28T10:00:00.000Z",
+      freshUntil: "2026-11-28T14:00:00.000Z",
+      applicability: "STATIC_PRESENTATION_ONLY",
+    };
+
+    const staticProduct = {
+      slug: mapping.staticSlug,
+      title: "Test-only presentation",
+      description: "Synthetic fixture",
+      image: { src: "/test.png", alt: "Test" },
+      price: { amount: 9999, currency: "USD" },
+      actions: [{ id: "external-purchase" }],
+    };
+
+    let catalogCalls = 0;
+
+    const catalog = {
+      getPublishedProduct(slug) {
+        catalogCalls++;
+        assert.equal(slug, mapping.staticSlug);
+        return staticProduct;
+      },
+    };
+
+    const rejected = [
+      [],
+      [mapping, mapping],
+      [{ ...mapping, tenantId: "tenant-b" }],
+      [{ ...mapping, scope: scopes.find((item) => item !== scope) }],
+      [{ ...mapping, lifecycle: "STALE" }],
+      [{ ...mapping, lifecycle: "WITHDRAWN" }],
+      [{ ...mapping, lifecycle: "CONFLICTING" }],
+      [{ ...mapping, source: "SYNTHETIC_TEST" }],
+      [{ ...mapping, applicability: "COMMERCIAL" }],
+      [{ ...mapping, observedAt: "2026-11-28T13:00:00.000Z" }],
+      [{ ...mapping, freshUntil: "2026-11-28T11:00:00.000Z" }],
+      [{ ...mapping, freshUntil: "invalid" }],
+      [{ ...mapping, staticSlug: "" }],
+      [{ ...mapping, staticSlug: " test-only-product" }],
+      [{ ...mapping, approvalEvidence: undefined }],
+      [{ ...mapping, mappingAuthority: undefined }],
+    ];
+
+    for (const records of rejected) {
+      const result = await readGovernedStaticPresentation(
+        access, scope,
+        { async readMappings() { return records; } },
+        catalog, approvalVerifier,
+      );
+
+      assert.equal(result, undefined);
+    }
+
+    assert.equal(catalogCalls, 0);
+
+    const reader = {
+      async readMappings() { return [mapping]; },
+    };
+
+    const result = await readGovernedStaticPresentation(
+      access, scope, reader, catalog, approvalVerifier,
+    );
+
+    assert.equal(catalogCalls, 1);
+    assert.equal(result.slug, mapping.staticSlug);
+    assert.equal(result.title, staticProduct.title);
+    assert.deepEqual(result.mappingAuthority, mapping.mappingAuthority);
+    assert.deepEqual(result.approvalEvidence, mapping.approvalEvidence);
+
+    for (const prohibited of [
+      "price", "actions", "availability", "inventory",
+      "compatibility", "checkout", "production",
+    ]) {
+      assert.equal(Object.hasOwn(result, prohibited), false);
+    }
+
+    assert.equal(await readGovernedStaticPresentation(
+      access, scope, reader,
+      { getPublishedProduct() { return undefined; } }, approvalVerifier,
+    ), undefined);
+
+    assert.equal(await readGovernedStaticPresentation(
+      access, scope, reader,
+      { getPublishedProduct() {
+        return { ...staticProduct, slug: "different-product" };
+      } }, approvalVerifier,
+    ), undefined);
+
+    assert.equal(await readGovernedStaticPresentation(
+      access, scope,
+      { async readMappings() { throw new Error("Unavailable"); } },
+      catalog, approvalVerifier,
+    ), undefined);
+
+    assert.equal(catalogCalls, 1);
+
+    let approvalCalls = 0;
+    let mappingCalls = 0;
+
+    const trackedReader = {
+      async readMappings() {
+        mappingCalls++;
+        return [mapping];
+      },
+    };
+
+    assert.equal(await readGovernedStaticPresentation(
+      access, scope, trackedReader, catalog,
+    ), undefined);
+
+    assert.equal(mappingCalls, 0);
+
+    assert.equal(await readGovernedStaticPresentation(
+      { ...access, tenantId: "foreign-tenant" },
+      scope, trackedReader, catalog, approvalVerifier,
+    ), undefined);
+
+    assert.equal(mappingCalls, 0);
+
+    assert.equal(await readGovernedStaticPresentation(
+      access, scope, trackedReader, catalog,
+      { async verifyApproval() {
+        approvalCalls++;
+        return false;
+      } },
+    ), undefined);
+
+    assert.equal(approvalCalls, 1);
+
+    assert.equal(await readGovernedStaticPresentation(
+      access, scope, trackedReader, catalog,
+      { async verifyApproval() {
+        throw new Error("Approval authority unavailable");
+      } },
+    ), undefined);
+
+    assert.equal(catalogCalls, 1);
+
+    const offsetMapping = {
+      ...mapping,
+      observedAt: "2026-11-28T02:00:00-08:00",
+      freshUntil: "2026-11-28T06:00:00-08:00",
+    };
+
+    const offsetResult = await readGovernedStaticPresentation(
+      access, scope,
+      { async readMappings() { return [offsetMapping]; } },
+      catalog, approvalVerifier,
+    );
+
+    assert.equal(offsetResult.slug, mapping.staticSlug);
+    assert.equal(catalogCalls, 2);
+
+    for (const observedAt of [
+      "2026-11-28T10:00:00-00:00",
+      "2026-11-28T10:00:00+14:01",
+      "2026-02-30T10:00:00Z",
+    ]) {
+      assert.equal(await readGovernedStaticPresentation(
+        access, scope,
+        { async readMappings() {
+          return [{ ...mapping, observedAt }];
+        } },
+        catalog, approvalVerifier,
+      ), undefined);
+    }
+
+    assert.equal(catalogCalls, 2);
+  }
+});
+
+
+test("integrated fallback preserves authority boundaries", async () => {
+  const { resolveGovernedStaticFallback } = await import(
+    "../../lib/catalog/governed-static-fallback.ts"
+  );
+
+  const access = {
+    ...context,
+    evaluatedAt: "2026-11-28T12:00:00.000Z",
+  };
+
+  for (const scope of [
+    { direction: "ARTWORK_FIRST", query: artworkFirstQuery },
+    { direction: "PRODUCT_FIRST", query: productFirstQuery },
+  ]) {
+    const mapping = {
+      tenantId: access.tenantId,
+      scope,
+      staticSlug: "test-only-product",
+      mappingAuthority: ref("test-mapping", "mapping-a", "1"),
+      approvalEvidence: ref("test-approval", "approval-a", "1"),
+      lifecycle: "ACTIVE",
+      source: "AUTHORITATIVE",
+      observedAt: "2026-11-28T10:00:00.000Z",
+      freshUntil: "2026-11-28T14:00:00.000Z",
+      applicability: "STATIC_PRESENTATION_ONLY",
+    };
+
+    for (const canonical of dispositionFixtures) {
+      for (const approved of [false, true]) {
+        let mappingCalls = 0;
+        let approvalCalls = 0;
+        let catalogCalls = 0;
+
+        const result = await resolveGovernedStaticFallback(
+          canonical,
+          [
+            access,
+            scope,
+            {
+              async readMappings() {
+                mappingCalls++;
+                return [mapping];
+              },
+            },
+            {
+              getPublishedProduct(slug) {
+                catalogCalls++;
+                assert.equal(slug, mapping.staticSlug);
+                return {
+                  slug,
+                  title: "Test-only presentation",
+                  image: { src: "/test.png", alt: "Test" },
+                  price: { amount: 9999, currency: "USD" },
+                  actions: [{ id: "external-purchase" }],
+                };
+              },
+            },
+            {
+              async verifyApproval() {
+                approvalCalls++;
+                return approved;
+              },
+            },
+          ],
+        );
+
+        assert.equal(result.canonical, canonical);
+        assert.deepEqual(
+          result.canonical.authorityBoundary,
+          nonCommercialBoundary,
+        );
+
+        if (canonical.disposition !== "CANONICAL_ABSENCE") {
+          assert.equal(mappingCalls, 0);
+          assert.equal(approvalCalls, 0);
+          assert.equal(catalogCalls, 0);
+          assert.equal(result.source, "CANONICAL");
+          continue;
+        }
+
+        assert.equal(mappingCalls, 1);
+        assert.equal(approvalCalls, 1);
+
+        if (!approved) {
+          assert.equal(catalogCalls, 0);
+          assert.equal(result.source, "CANONICAL");
+          continue;
+        }
+
+        assert.equal(catalogCalls, 1);
+        assert.equal(result.source, "APPROVED_STATIC_PRESENTATION");
+        assert.equal(result.presentation.slug, mapping.staticSlug);
+        assert.equal(Object.hasOwn(result.presentation, "price"), false);
+        assert.equal(Object.hasOwn(result.presentation, "actions"), false);
+        assert.deepEqual(result.canonical.matches, []);
+      }
+    }
+  }
+});
+
+
+test("production governed fallback preserves tenant denial", async () => {
+  const { PrismaClient } = await import("@prisma/client");
+  const {
+    composeCatalogProductionRuntime,
+    composeGovernedCatalogProductionRuntime,
+  } = await import("../../lib/foundation/catalog-production-runtime.ts");
+
+  const client = new PrismaClient();
+
+  try {
+    const canonical = composeCatalogProductionRuntime(client);
+    const governed = composeGovernedCatalogProductionRuntime(client);
+
+    const foreignContext = {
+      ...context,
+      tenantId: "foreign-tenant",
+    };
+
+    for (const [method, query] of [
+      ["discoverProductsForArtwork", artworkFirstQuery],
+      ["discoverArtworkForProduct", productFirstQuery],
+    ]) {
+      const expected = await canonical[method](foreignContext, query);
+      const result = await governed[method](foreignContext, query);
+
+      assert.equal(expected.disposition, "AUTHORITATIVE_DENIAL");
+      assert.equal(result.source, "CANONICAL");
+      assert.deepEqual(result.canonical, expected);
+      assert.deepEqual(result.canonical.matches, []);
+      assert.deepEqual(
+        result.canonical.authorityBoundary,
+        nonCommercialBoundary,
+      );
+      assert.equal(Object.hasOwn(result, "presentation"), false);
+    }
+  } finally {
+    await client.$disconnect();
   }
 });
