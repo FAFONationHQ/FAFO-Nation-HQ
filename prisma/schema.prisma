@@ -146,6 +146,9 @@ model TenantMembership {
   member User   @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  permissionGrants TenantPermissionGrant[]
+
+  @@unique([id, memberId, tenantId], map: "TenantMembership_exact_scope_key")
   @@unique([memberId, tenantId])
   @@index([memberId, status])
   @@index([tenantId, status])
@@ -1443,4 +1446,42 @@ model CatalogMappingAuthorityEvent {
   @@unique([tenantId, operationId])
   @@unique([tenantId, mappingId, resultingVersion])
   @@index([tenantId, mappingId, createdAt])
+}
+
+model TenantPermissionGrant {
+  tenantId            String
+  id                  String
+  memberId            String
+  membershipId        String
+  permission          String
+  state               String
+  version             Int
+  issuedAt            DateTime
+  issuanceReference   String
+  revokedAt           DateTime?
+  revocationReference String?
+
+  membership TenantMembership @relation(fields: [membershipId, memberId, tenantId], references: [id, memberId, tenantId], onDelete: Restrict, onUpdate: Restrict)
+  events TenantPermissionGrantEvent[]
+
+  @@id([tenantId, id])
+  @@index([tenantId, memberId, membershipId, permission, state], map: "TenantPermissionGrant_scope_state_idx")
+}
+
+model TenantPermissionGrantEvent {
+  tenantId          String
+  grantId           String
+  version           Int
+  action            String
+  operationId       String
+  subjectId         String
+  evidenceReference String
+  authorityReference String
+  recordedAt        DateTime
+  transactionMarker String @default(dbgenerated("pg_current_xact_id()::text"))
+
+  grant TenantPermissionGrant @relation(fields: [tenantId, grantId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, grantId, version])
+  @@unique([tenantId, operationId])
 }
