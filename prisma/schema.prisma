@@ -85,6 +85,8 @@ model Tenant {
   qualificationAuthorityEvents     QualificationAuthorityEvent[]
   qualificationAuthorityOperations QualificationAuthorityOperation[]
 
+  catalogMappingAuthorities CatalogMappingAuthority[]
+
   @@index([status, updatedAt])
 }
 
@@ -1388,4 +1390,57 @@ model PlatformModuleConfiguration {
   @@unique([scopeKey, environment, moduleId])
   @@index([tenantId, environment])
   @@index([moduleId, environment])
+}
+
+
+model CatalogMappingAuthority {
+  tenantId  String
+  id        String
+  kind      String
+  scopeKey  String
+  scope     Json
+  state     String
+  version   Int
+  createdAt DateTime
+  updatedAt DateTime
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "CatalogMappingAuthority_tenant_fkey")
+
+  events CatalogMappingAuthorityEvent[] @relation("CatalogMappingEvents")
+  replacementEvents CatalogMappingAuthorityEvent[] @relation("CatalogMappingReplacementEvents")
+
+  @@id([tenantId, id])
+  @@unique([tenantId, id, kind])
+  @@index([tenantId, kind, scopeKey, state])
+}
+
+model CatalogMappingAuthorityEvent {
+  tenantId             String
+  id                   String
+  mappingId            String
+  kind                 String
+  operationId          String
+  requestFingerprint   String
+  subjectId            String
+  action               String
+  previousState        String?
+  resultingState       String
+  previousVersion      Int?
+  resultingVersion     Int
+  mappingPayload       Json?
+  approvalEvidence     Json?
+  dependencyProvenance Json?
+  replacementId        String?
+  provenance           Json
+  createdAt            DateTime
+  transactionMarker    String @default(dbgenerated("pg_current_xact_id()::text"))
+
+  mapping CatalogMappingAuthority @relation("CatalogMappingEvents", fields: [tenantId, mappingId, kind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict, map: "CatalogMappingAuthorityEvent_tenantId_mappingId_kind_fkey")
+
+  replacement CatalogMappingAuthority? @relation("CatalogMappingReplacementEvents", fields: [tenantId, replacementId, kind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict, map: "CatalogMappingAuthorityEvent_replacement_fkey")
+
+  @@id([tenantId, id])
+  @@unique([tenantId, operationId])
+  @@unique([tenantId, mappingId, resultingVersion])
+  @@index([tenantId, mappingId, createdAt])
 }

@@ -53,19 +53,21 @@ test("Tenant introduces no bootstrap, customer authority, or legacy foreign keys
     "SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.constraint_schema = kcu.constraint_schema JOIN information_schema.constraint_column_usage ccu ON tc.constraint_name = ccu.constraint_name AND tc.constraint_schema = ccu.constraint_schema WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public' AND tc.table_name = 'AuthenticationIdentity' AND kcu.column_name = 'memberId' AND ccu.table_schema = 'public' AND ccu.table_name = 'User' AND ccu.column_name = 'id'"
   );
   assert.equal(authenticationMemberForeignKey.length, 1, "authentication identity must reference canonical Member");
-  const tenantForeignKeys = await prisma.$queryRawUnsafe("SELECT tc.table_name FROM information_schema.table_constraints tc JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.constraint_schema = tc.constraint_schema WHERE tc.constraint_type = 'FOREIGN KEY' AND ccu.table_schema = 'public' AND ccu.table_name = 'Tenant'");
+  const tenantForeignKeys = await prisma.$queryRawUnsafe("SELECT tc.table_name FROM information_schema.table_constraints tc JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.constraint_schema = tc.constraint_schema WHERE tc.constraint_type = 'FOREIGN KEY' AND ccu.table_schema = 'public' AND ccu.table_name = 'Tenant' ORDER BY tc.table_name");
   assert.deepEqual(tenantForeignKeys, [
-    { table_name: "TenantMembership" },
-    { table_name: "ProductDefinition" },
-    { table_name: "ProductVariant" },
-    { table_name: "ProductSurface" },
-    { table_name: "ProductNationalEdition" },
+    { table_name: "CatalogMappingAuthority" },
+    { table_name: "ProductArtworkQualification" },
     { table_name: "ProductCollection" },
     { table_name: "ProductCollectionMembership" },
-    { table_name: "ProductArtworkQualification" },
+    { table_name: "ProductDefinition" },
+    { table_name: "ProductNationalEdition" },
+    { table_name: "ProductSurface" },
+    { table_name: "ProductVariant" },
     { table_name: "QualificationApplicabilityScope" },
     { table_name: "QualificationAuthority" },
     { table_name: "QualificationAuthorityEvent" },
+    { table_name: "QualificationAuthorityOperation" },
+    { table_name: "TenantMembership" },
   ], "only the exact authorized tenant-qualified authorities may reference canonical Tenant");
   const columns = await prisma.$queryRawUnsafe("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='Tenant' ORDER BY ordinal_position");
   assert.deepEqual(columns.map(({ column_name }) => column_name), ["id", "status", "provisioningReference", "suspensionEffectiveAt", "suspensionReason", "createdAt", "updatedAt"]);
