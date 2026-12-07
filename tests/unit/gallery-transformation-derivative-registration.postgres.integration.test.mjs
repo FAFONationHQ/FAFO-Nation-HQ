@@ -290,7 +290,7 @@ beforeAll(async () => {
   );
   assert.equal(migrations.some((row) => row.migration_name === "20260908006000_gallery_transformation_derivative_registration"), true);
   const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.dependencies.sharp, "0.35.3");
+  assert.equal(pkg.dependencies.sharp, "0.35.6");
 });
 afterAll(async () => { await prisma.$disconnect(); });
 

@@ -216,8 +216,8 @@ beforeAll(async () => {
   assert.equal(identity[0].database, expectedDatabase);
   assert.equal(identity[0].user, expectedDatabaseUser);
   const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.dependencies.sharp, "0.35.3");
-  assert.match(sharpEngine.capabilities.engineVersion, /^sharp-0\.35\.3-libvips-/);
+  assert.equal(pkg.dependencies.sharp, "0.35.6");
+  assert.equal(sharpEngine.capabilities.engineVersion, "sharp-0.35.6-libvips-8.18.8");
 });
 
 afterAll(async () => { await prisma.$disconnect(); });
