@@ -56,6 +56,7 @@ test("Tenant introduces no bootstrap, customer authority, or legacy foreign keys
   const tenantForeignKeys = await prisma.$queryRawUnsafe("SELECT tc.table_name FROM information_schema.table_constraints tc JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.constraint_schema = tc.constraint_schema WHERE tc.constraint_type = 'FOREIGN KEY' AND ccu.table_schema = 'public' AND ccu.table_name = 'Tenant' ORDER BY tc.table_name");
   assert.deepEqual(tenantForeignKeys, [
     { table_name: "CatalogMappingAuthority" },
+    { table_name: "CommunityMembershipCounter" },
     { table_name: "ProductArtworkQualification" },
     { table_name: "ProductCollection" },
     { table_name: "ProductCollectionMembership" },

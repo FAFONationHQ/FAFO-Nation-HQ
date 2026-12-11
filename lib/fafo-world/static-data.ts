@@ -99,3 +99,19 @@ export const STATIC_MEMBER_LOCATIONS = [
     timeline: UNKNOWN_STATIC_TIMELINE,
   },
 ] as const satisfies readonly PublicMemberLocation[];
+
+
+// Public recognition authorized by the owner.
+// Six shipments to the same supporter, not six independently
+// reconciled orders or six verified custom deployments.
+export const REPORTED_REPEAT_SHIPMENTS: Readonly<Partial<Record<string, {
+  shipmentCount: number;
+  evidenceStatus: "OWNER_REPORTED";
+  reportedOn: string;
+}>>> = {
+  "gear-cedar-city-ut-001": {
+    shipmentCount: 6,
+    evidenceStatus: "OWNER_REPORTED",
+    reportedOn: "2026-12-10",
+  },
+};

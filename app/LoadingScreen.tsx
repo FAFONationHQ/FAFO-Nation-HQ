@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import entranceArtwork from "../public/assets/ui/enter-fafo-nation.png";
+import heritageCrest from "../public/assets/logos/FAFO Heritage Crest.png";
 import { useEffect, useRef, useState } from "react";
 
 const IMPACT_TIME_MS = 1430;
@@ -103,14 +105,13 @@ export default function LoadingScreen() {
             className="loading-enter-button"
             onClick={startSequence}
             disabled={entryLeaving}
-            aria-label="Enter FAFO Nation"
+            aria-label="Proceed to FAFO Nation"
           >
             <Image
-              src="/assets/ui/enter-fafo-nation.png"
+              src={entranceArtwork}
               alt=""
-              width={1536}
-              height={1024}
               priority
+              sizes="(max-width: 768px) 92vw, 85vw"
               className="loading-enter-graphic"
             />
           </button>
@@ -121,11 +122,10 @@ export default function LoadingScreen() {
         <>
           <div className="loading-crest-stage">
             <Image
-              src="/assets/logos/FAFO Heritage Crest.png"
+              src={heritageCrest}
               alt=""
-              width={1024}
-              height={1024}
               priority
+              sizes="380px"
               className="loading-logo"
             />
           </div>

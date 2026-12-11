@@ -64,6 +64,7 @@ enum QualificationAuthorityOperationAction {
 }
 
 model Tenant {
+  communityNumberCounter CommunityMembershipCounter?
   id                    String       @id
   status                TenantStatus
   provisioningReference String
@@ -133,6 +134,7 @@ model AuthenticationIdentity {
 }
 
 model TenantMembership {
+  communityNumbers CommunityMembershipNumber[]
   id                    String                 @id @default(cuid())
   memberId              String
   tenantId              String
@@ -1484,4 +1486,31 @@ model TenantPermissionGrantEvent {
 
   @@id([tenantId, grantId, version])
   @@unique([tenantId, operationId])
+}
+
+
+model CommunityMembershipCounter {
+  tenantId   String @id
+  lastNumber BigInt @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+}
+
+model CommunityMembershipNumber {
+  membershipId String   @id
+  memberId     String
+  tenantId     String
+  memberNumber BigInt   @default(0)
+  assignedAt   DateTime @default(now())
+
+  membership TenantMembership @relation(fields: [membershipId, memberId, tenantId], references: [id, memberId, tenantId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, memberNumber])
+}
+
+
+model FounderRegistrationAdmission {
+  scope           String   @id
+  windowStartedAt DateTime @db.Timestamptz(3)
+  consumed        Int
 }

@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
+import officialWordmark from "../public/assets/branding/logos/fafo-nation-header-wordmark.png";
+import primaryLogo from "../public/assets/branding/logos/fafo-deaths-head.png";
 import { useEffect, useRef, useState } from "react";
 
 type NavItem = {
@@ -127,8 +130,8 @@ export default function Header() {
   const label = (item: NavItem) => (
     <>
       <span
-        className={item.cares ? "fafo-nav-cares" : "fafo-nav-red"}
-        style={item.cares ? undefined : { color: "#F87171" }}
+        className={item.cares ? "fafo-nav-cares" : "text-[#E4C36A]"}
+        style={item.cares ? undefined : { color: "#E4C36A" }}
       >
         {item.label}
       </span>
@@ -136,7 +139,7 @@ export default function Header() {
       {item.icon && (
         <span
           aria-hidden="true"
-          className="inline-block origin-center animate-[pulse_1.1s_ease-in-out_infinite]"
+          className="hidden"
         >
           {item.icon}
         </span>
@@ -147,7 +150,7 @@ export default function Header() {
   const color = (item: NavItem) =>
     item.cares
       ? "fafo-nav-cares text-white"
-      : "fafo-nav-red text-[#F87171] hover:text-red-400";
+      : "text-[#E4C36A] hover:text-[#FFF0BB]";
 
   return (
     <>
@@ -155,10 +158,25 @@ export default function Header() {
         ref={headerRef}
         className="relative z-40 w-full border-b border-white/10 bg-black"
       >
+        <div data-fafo-brand-header="v1" className="hidden border-b border-red-900/60 bg-gradient-to-b from-neutral-950 to-black lg:block">
+          <div className="mx-auto flex max-w-[1800px] items-center justify-between px-8 py-3">
+            <Link href="/" onClick={closeNavigation} className="flex items-center gap-4">
+              <Image src={primaryLogo} alt="" width={76} height={76} className="h-[76px] w-[76px] object-contain" />
+              <div>
+                <div className="font-fafo-display text-3xl leading-none tracking-wide text-white">
+                  <Image src={officialWordmark} alt="FAFO Nation™" sizes="260px" className="fafo-official-wordmark" />
+                </div>
+                <div className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#D4AF37]">
+                  More Than a Name. A Warning.
+                </div>
+              </div>
+            </Link>
+          </div>
+        </div>
         <div className="mx-auto flex h-12 w-full max-w-7xl items-center justify-between px-5 sm:px-10 lg:px-16">
           <nav
             aria-label="Main navigation"
-            className="hidden h-full items-center lg:flex"
+            className="hidden h-full w-full items-center justify-between lg:flex"
           >
             {NAV_ITEMS.map((item) =>
               item.children ? (
@@ -189,7 +207,7 @@ export default function Header() {
                   </button>
 
                   {openDesktopMenu === item.label && (
-                    <div className="absolute left-0 top-full z-50 w-80 border border-white/15 bg-black shadow-2xl">
+                    <div className="absolute left-0 top-full z-50 max-h-[65dvh] w-80 overflow-y-auto overscroll-contain border border-[#D4AF37]/30 bg-black shadow-2xl">
                       {item.children.map((child) => (
                         <Link
                           key={child.href}
@@ -247,7 +265,13 @@ export default function Header() {
               onClick={closeNavigation}
               className="text-sm font-black uppercase tracking-[0.2em] text-[#D4AF37]"
             >
-              FAFO Nation
+              <span className="flex items-center gap-2">
+                <Image src={primaryLogo} alt="" width={40} height={40} className="h-10 w-10 object-contain" />
+                <span className="block">
+                  <Image src={officialWordmark} alt="FAFO Nation™" sizes="210px" className="fafo-official-wordmark-mobile" />
+                  <span className="fafo-mobile-slogan block">More Than a Name. A Warning.</span>
+                </span>
+              </span>
             </Link>
 
             <button

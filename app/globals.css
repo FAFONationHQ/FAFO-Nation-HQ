@@ -354,3 +354,296 @@ body {
 }
 
 .velvet-witch-display { letter-spacing: 0.035em; text-shadow: 1px 0 rgba(255,255,255,.16), -1px 1px rgba(0,0,0,.75), 2px 2px rgba(0,0,0,.45); transform: skewX(-1deg); }
+
+
+/* FAFO Platinum entrance presentation */
+.loading-screen .loading-enter-button {
+  width: min(85vw, 150dvh);
+}
+.loading-screen .loading-enter-graphic {
+  animation: none;
+  filter: none;
+}
+.loading-screen .loading-enter-button:hover .loading-enter-graphic {
+  transform: scale(1.015);
+  filter: brightness(1.04);
+}
+@media (max-width: 768px) {
+  .loading-screen .loading-enter-button {
+    width: min(92vw, 150dvh);
+  }
+}
+
+
+/* FAFO CINEMATIC IMPACT V1 */
+
+.loading-screen .loading-crest-stage {
+  animation: fafo-cinematic-drop 2.2s forwards;
+}
+
+.loading-screen .loading-logo {
+  animation:
+    fafo-cinematic-spin 2.2s forwards,
+    fafo-crest-hold-fade 2.65s ease forwards 2.2s;
+}
+
+@keyframes fafo-cinematic-drop {
+  0% {
+    transform: translateY(-120vh) scale(.75);
+    animation-timing-function: cubic-bezier(.42, 0, .92, .65);
+  }
+  65% {
+    transform: translateY(20px) scale(1.015, .985);
+    animation-timing-function: ease-out;
+  }
+  74% {
+    transform: translateY(-12px) scale(1.005);
+    animation-timing-function: ease-in;
+  }
+  85% {
+    transform: translateY(0) scale(1);
+    animation-timing-function: ease-out;
+  }
+  92% {
+    transform: translateY(-3px) scale(1);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fafo-cinematic-spin {
+  0% {
+    transform: rotate(0deg);
+    animation-timing-function: cubic-bezier(.2, .15, .35, 1);
+  }
+  65%, 100% {
+    transform: rotate(1080deg);
+  }
+}
+
+.loading-screen .loading-impact-smoke-cloud {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + clamp(85px, 18.9vw, 171px) + 20px);
+  width: min(120vw, 1400px);
+  height: min(42dvh, 400px);
+  transform: translate(-50%, -50%);
+  background: none;
+  border-radius: 0;
+  opacity: 1;
+  filter: none;
+  animation: none;
+  overflow: visible;
+}
+
+.loading-screen .loading-impact-smoke-cloud::before,
+.loading-screen .loading-impact-smoke-cloud::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20600%20260%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3CradialGradient%20id%3D%22dust%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23dedbd6%22%20stop-opacity%3D%22.92%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22.35%22%20stop-color%3D%22%23c4c0ba%22%20stop-opacity%3D%22.78%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22.65%22%20stop-color%3D%22%23918d88%22%20stop-opacity%3D%22.48%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%22.85%22%20stop-color%3D%22%2366625e%22%20stop-opacity%3D%22.18%22%2F%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2355514d%22%20stop-opacity%3D%220%22%2F%3E%0A%20%20%20%20%3C%2FradialGradient%3E%0A%20%20%20%20%3Cfilter%20id%3D%22turbulence%22%20x%3D%22-20%25%22%20y%3D%22-30%25%22%20width%3D%22140%25%22%20height%3D%22160%25%22%20color-interpolation-filters%3D%22sRGB%22%3E%0A%20%20%20%20%20%20%3CfeTurbulence%20type%3D%22fractalNoise%22%20baseFrequency%3D%22.014%20.025%22%20numOctaves%3D%224%22%20seed%3D%2217%22%20result%3D%22noise%22%2F%3E%0A%20%20%20%20%20%20%3CfeDisplacementMap%20in%3D%22SourceGraphic%22%20in2%3D%22noise%22%20scale%3D%2237%22%20xChannelSelector%3D%22R%22%20yChannelSelector%3D%22G%22%20result%3D%22cloud%22%2F%3E%0A%20%20%20%20%20%20%3CfeColorMatrix%20in%3D%22noise%22%20type%3D%22matrix%22%20values%3D%220%200%200%200%201%20%200%200%200%200%201%20%200%200%200%200%201%20%201.5%200%200%200%20-.25%22%20result%3D%22grain%22%2F%3E%0A%20%20%20%20%20%20%3CfeComposite%20in%3D%22cloud%22%20in2%3D%22grain%22%20operator%3D%22in%22%2F%3E%0A%20%20%20%20%3C%2Ffilter%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Cg%20fill%3D%22url(%23dust)%22%20filter%3D%22url(%23turbulence)%22%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22300%22%20cy%3D%22155%22%20rx%3D%22260%22%20ry%3D%2265%22%2F%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22177%22%20cy%3D%22127%22%20rx%3D%22143%22%20ry%3D%2279%22%2F%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22420%22%20cy%3D%22139%22%20rx%3D%22145%22%20ry%3D%2272%22%2F%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22250%22%20cy%3D%22102%22%20rx%3D%22117%22%20ry%3D%2291%22%2F%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22354%22%20cy%3D%22108%22%20rx%3D%22105%22%20ry%3D%2288%22%2F%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22106%22%20cy%3D%22161%22%20rx%3D%2280%22%20ry%3D%2235%22%2F%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22499%22%20cy%3D%22168%22%20rx%3D%2278%22%20ry%3D%2232%22%2F%3E%0A%20%20%3C%2Fg%3E%0A%3C%2Fsvg%3E");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.loading-screen .loading-impact-smoke-cloud::before {
+  animation: fafo-ground-eruption 3.15s ease-out forwards;
+}
+
+.loading-screen .loading-impact-smoke-cloud::after {
+  animation: fafo-rising-wisps 3.05s ease-out 100ms forwards;
+}
+
+@keyframes fafo-ground-eruption {
+  0% {
+    opacity: 0;
+    transform: scale(.12, .14);
+  }
+  9% {
+    opacity: .95;
+    transform: scale(.56, .42);
+  }
+  28% {
+    opacity: .86;
+    transform: translateY(-3%) scale(1, .72);
+  }
+  62% {
+    opacity: .42;
+    transform: translateY(-10%) scale(1.3, 1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-20%) scale(1.65, 1.3);
+  }
+}
+
+@keyframes fafo-rising-wisps {
+  0% {
+    opacity: 0;
+    transform: scale(.18, .25);
+  }
+  18% {
+    opacity: .58;
+    transform: translate(-4%, -12%) scale(.7, .6);
+  }
+  48% {
+    opacity: .36;
+    transform: translate(4%, -35%) scale(1.05, 1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(9%, -75%) scale(1.4, 1.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-screen .loading-crest-stage {
+    animation: none;
+  }
+  .loading-screen .loading-logo {
+    animation: fafo-crest-hold-fade 2.65s ease forwards 2.2s;
+  }
+  .loading-screen .loading-impact-smoke {
+    display: none;
+  }
+  .loading-screen .loading-enter-graphic,
+  .loading-screen .loading-enter-button {
+    transition: none;
+  }
+  .loading-screen .loading-enter-button:hover .loading-enter-graphic,
+  .loading-screen .loading-enter-button:active .loading-enter-graphic {
+    transform: none;
+  }
+}
+
+
+/* FAFO SINGLE ROW HEADER V1 */
+
+@media (min-width: 1280px) {
+  header:has(> [data-fafo-brand-header="v1"]) {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 20px;
+    min-height: 68px;
+    background: linear-gradient(180deg, #101010, #000);
+  }
+
+  header > [data-fafo-brand-header="v1"] {
+    display: block;
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+  }
+
+  header > [data-fafo-brand-header="v1"] > div {
+    padding: 5px 0;
+  }
+
+  header > [data-fafo-brand-header="v1"] a {
+    gap: 10px;
+  }
+
+  header > [data-fafo-brand-header="v1"] img {
+    width: 54px;
+    height: 54px;
+  }
+
+  header > [data-fafo-brand-header="v1"] .font-fafo-display {
+    font-size: 19px;
+    white-space: nowrap;
+  }
+
+  header > [data-fafo-brand-header="v1"] .font-fafo-display + div {
+    margin-top: 4px;
+    font-size: 7px;
+    letter-spacing: .09em;
+    white-space: nowrap;
+  }
+
+  header:has(> [data-fafo-brand-header="v1"]) > div:nth-of-type(2) {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    width: auto;
+    padding: 0;
+    height: 68px;
+  }
+
+  header:has(> [data-fafo-brand-header="v1"]) nav[aria-label="Main navigation"] {
+    justify-content: space-evenly;
+    gap: 2px;
+  }
+
+  header:has(> [data-fafo-brand-header="v1"]) nav[aria-label="Main navigation"] > div > button,
+  header:has(> [data-fafo-brand-header="v1"]) nav[aria-label="Main navigation"] > a {
+    padding-left: 5px;
+    padding-right: 5px;
+    font-size: clamp(9px, .65vw, 12px);
+    letter-spacing: .035em;
+    white-space: nowrap;
+  }
+
+  header:has(> [data-fafo-brand-header="v1"]) nav[aria-label="Main navigation"] > div:nth-last-child(-n+3) > div {
+    left: auto;
+    right: 0;
+  }
+}
+
+@media (max-width: 1279px) {
+  header > [data-fafo-brand-header="v1"],
+  header:has(> [data-fafo-brand-header="v1"]) nav[aria-label="Main navigation"] {
+    display: none;
+  }
+
+  header:has(> [data-fafo-brand-header="v1"]) > div:nth-of-type(2) > div {
+    display: flex;
+  }
+
+  header:has(> [data-fafo-brand-header="v1"]) nav[aria-label="Mobile navigation"] {
+    display: block;
+  }
+}
+
+
+/* FAFO OFFICIAL WORDMARK V1 */
+
+header > [data-fafo-brand-header="v1"] .fafo-official-wordmark {
+  display: block;
+  width: clamp(180px, 14vw, 260px);
+  height: auto;
+  object-fit: contain;
+}
+
+header > [data-fafo-brand-header="v1"] .font-fafo-display + div {
+  font-size: 10.5px;
+  line-height: 1.2;
+  letter-spacing: 0;
+  color: #D4AF37;
+  margin-top: 4px;
+}
+
+header .fafo-official-wordmark-mobile {
+  display: block;
+  width: min(210px, 48vw);
+  height: auto;
+  object-fit: contain;
+}
+
+header .fafo-mobile-slogan {
+  color: #D4AF37;
+  font-size: 10.5px;
+  letter-spacing: 0;
+  line-height: 1.3;
+  margin-top: 3px;
+}
+
+header nav[aria-label="Main navigation"] button > span:last-child,
+header nav[aria-label="Mobile navigation"] button > span:last-child {
+  color: #BFC4CA;
+  text-shadow: 0 1px 1px #555;
+}

@@ -158,7 +158,7 @@ test("committed permission transaction acceptance", async () => {
       memberships: 0,
       grants: 0,
       events: 0,
-      migrations: 41,
+      migrations: 44,
     }]);
 
     await observer.$executeRawUnsafe(
