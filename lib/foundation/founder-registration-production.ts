@@ -253,6 +253,7 @@ function createBoundProductionAuthority(
           const result = await observer.verify(credential);
 
           if (result.status !== "VERIFIED") return result;
+          if (result.evidence.assertion.provider !== "clerk") return denied;
 
           const freshUntil = Math.min(
             deadline,
@@ -268,6 +269,10 @@ function createBoundProductionAuthority(
             status: "VERIFIED",
             evidence: Object.freeze({
               ...result.evidence,
+              assertion: Object.freeze({
+                ...result.evidence.assertion,
+                provider: binding.policy.founderProvider,
+              }),
               freshUntil: new Date(freshUntil).toISOString(),
             }),
           });
@@ -316,6 +321,7 @@ export function createProductionFounderRegistrationHandler(
         prisma,
         authority,
         binding.policy,
+        binding.issuer,
       ),
       admission,
       binding.applicationOrigin,
@@ -381,6 +387,7 @@ export function createProductionFounderDashboardHandler(
         prisma,
         founderOnly,
         binding.policy.tenantId,
+        binding.issuer,
       ),
       admission,
       binding.applicationOrigin,

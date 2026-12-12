@@ -97,6 +97,7 @@ describe("private canonical member dashboard", () => {
       f.db.$queryRaw.mock.calls[0];
 
     expect(parameters).toEqual([
+      "clerk",
       "user_dashboard_test",
       "fafo",
     ]);
@@ -147,7 +148,7 @@ describe("private canonical member dashboard", () => {
     });
 
     expect(f.db.$queryRaw.mock.calls[0].slice(1))
-      .toEqual(["user_dashboard_test", "fafo"]);
+      .toEqual(["clerk", "user_dashboard_test", "fafo"]);
   });
 
   it("projects no email, internal identity or privileges", async () => {

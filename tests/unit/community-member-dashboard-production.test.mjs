@@ -188,7 +188,7 @@ describe("production founder dashboard assembly", () => {
     expect(mocks.getSession).toHaveBeenCalledWith(f.claims.sid);
 
     expect(f.db.$queryRaw.mock.calls[0].slice(1))
-      .toEqual([f.claims.sub, "fafo"]);
+      .toEqual(["clerk.issuer.a0732f552722eb101216bf75f1c5d219f012527be419a0b66a19dc1b3d8fd40e", f.claims.sub, "fafo"]);
 
     expect(mocks.register).not.toHaveBeenCalled();
 

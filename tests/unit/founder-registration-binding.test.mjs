@@ -41,7 +41,7 @@ describe("production founder configuration binding", () => {
           policy: {
             tenantId: "fafo",
             phase: "FOUNDER_ONLY",
-            founderProvider: "clerk",
+            founderProvider: "clerk.issuer.a0732f552722eb101216bf75f1c5d219f012527be419a0b66a19dc1b3d8fd40e",
             founderProviderSubject: "user_synthetic_founder",
           },
         },

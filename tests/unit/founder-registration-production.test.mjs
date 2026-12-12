@@ -199,7 +199,7 @@ describe("production founder registration assembly", () => {
     expect(args[0]).toBe(db);
 
     expect(args[1].assertion).toMatchObject({
-      provider: "clerk",
+      provider: "clerk.issuer.a0732f552722eb101216bf75f1c5d219f012527be419a0b66a19dc1b3d8fd40e",
       providerSubject: f.claims.sub,
       verifiedEmail: true,
       purpose: "CUSTOMER_AUTHENTICATION",
@@ -211,7 +211,7 @@ describe("production founder registration assembly", () => {
     expect(args[2]).toEqual({
       tenantId: "fafo",
       phase: "FOUNDER_ONLY",
-      founderProvider: "clerk",
+      founderProvider: "clerk.issuer.a0732f552722eb101216bf75f1c5d219f012527be419a0b66a19dc1b3d8fd40e",
       founderProviderSubject: f.claims.sub,
     });
 

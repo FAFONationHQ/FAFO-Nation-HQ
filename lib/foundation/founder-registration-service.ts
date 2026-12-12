@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { productionClerkProvider } from "./community-clerk-namespace";
 
 import type {
   CommunityAuthenticationAuthority,
@@ -96,6 +97,7 @@ export function createFounderRegistrationService(
   prisma?: PrismaClient,
   authority?: CommunityAuthenticationAuthority,
   suppliedPolicy?: RegistrationPolicy,
+  configuredIssuer?: string,
 ): FounderRegistrationService {
   const disabled: FounderRegistrationService = Object.freeze({
     async register() {
@@ -104,19 +106,20 @@ export function createFounderRegistrationService(
   });
 
   try {
+    const provider = configuredIssuer === undefined ? "clerk" : productionClerkProvider(configuredIssuer);
     if (
       !prisma ||
       !authority ||
       typeof authority.verify !== "function" ||
       !suppliedPolicy ||
       suppliedPolicy.phase !== "FOUNDER_ONLY" ||
-      suppliedPolicy.founderProvider !== "clerk"
+      suppliedPolicy.founderProvider !== provider
     ) return disabled;
 
     const policy: RegistrationPolicy = Object.freeze({
       tenantId: canonicalTenantId(suppliedPolicy.tenantId),
       phase: "FOUNDER_ONLY",
-      founderProvider: "clerk",
+      founderProvider: provider,
       founderProviderSubject: exactProviderSubject(
         suppliedPolicy.founderProviderSubject,
       ),

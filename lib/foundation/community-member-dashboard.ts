@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { productionClerkProvider } from "./community-clerk-namespace";
 
 import type {
   CommunityAuthenticationAuthority,
@@ -88,6 +89,7 @@ export function createCommunityMemberDashboard(
   prisma?: PrismaClient,
   authority?: CommunityAuthenticationAuthority,
   configuredTenant?: string,
+  configuredIssuer?: string,
 ): DashboardReader {
   const disabled: DashboardReader = Object.freeze({
     async read() {
@@ -104,6 +106,7 @@ export function createCommunityMemberDashboard(
     ) return disabled;
 
     const tenantId = canonicalTenantId(configuredTenant);
+    const provider = configuredIssuer === undefined ? "clerk" : productionClerkProvider(configuredIssuer);
 
     return Object.freeze({
       async read(
@@ -132,7 +135,7 @@ export function createCommunityMemberDashboard(
           if (
             assertion.actorKind !== "HUMAN" ||
             assertion.purpose !== "CUSTOMER_AUTHENTICATION" ||
-            assertion.provider !== "clerk" ||
+            assertion.provider !== provider ||
             !fresh(evidence)
           ) return denied;
 
@@ -156,7 +159,7 @@ export function createCommunityMemberDashboard(
               ON n."membershipId" = m."id"
               AND n."memberId" = m."memberId"
               AND n."tenantId" = m."tenantId"
-            WHERE a."provider" = 'clerk'
+            WHERE a."provider" = ${provider}
               AND a."providerSubject" = ${subject}
               AND m."tenantId" = ${tenantId}
               AND a."status"::text = 'ACTIVE'

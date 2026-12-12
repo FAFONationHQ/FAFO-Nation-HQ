@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { productionClerkProvider } from "./community-clerk-namespace";
 
 import {
   canonicalTenantId,
@@ -154,7 +155,7 @@ export function resolveFounderProductionBinding(
     const policy: RegistrationPolicy = Object.freeze({
       tenantId: canonicalTenantId(supplied.tenantId),
       phase: "FOUNDER_ONLY",
-      founderProvider: "clerk",
+      founderProvider: productionClerkProvider(supplied.issuer),
       founderProviderSubject: exactProviderSubject(
         supplied.founderProviderSubject,
       ),
