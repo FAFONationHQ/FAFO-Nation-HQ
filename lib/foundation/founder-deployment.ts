@@ -34,7 +34,7 @@ export function readFounderDeployment(env = process.env) {
       environment: "production",
       registrationPhase: "FOUNDER_ONLY",
       issuer: "https://clerk.fafonationhq.com",
-      applicationOrigin: "https://fafonationhq.com",
+      applicationOrigin: "https://www.fafonationhq.com",
       tenantId: "fafo-nation",
       founderProviderSubject: env.NRDC_FOUNDER_SUBJECT ?? "",
       publishableKey: env.NRDC_FOUNDER_CLERK_PUBLIC_KEY ?? "",
