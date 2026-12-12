@@ -1,6 +1,6 @@
 import {
-  communityAccountRoutes,
-} from "../../../../lib/foundation/community-account-routes";
+  productionCommunityAccountRoutes,
+} from "../../../../lib/foundation/founder-deployment";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 export async function POST(
   request: Request,
 ): Promise<Response> {
-  return communityAccountRoutes.dashboard(request);
+  return productionCommunityAccountRoutes.dashboard(request);
 }

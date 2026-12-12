@@ -76,3 +76,6 @@ export const INTENTIONALLY_BLOCKED_ROUTES = [
 export const SITEMAP_ROUTES = PUBLIC_ROUTES.filter(
   (route) => route.includeInSitemap,
 );
+export const PRIVATE_COMMISSIONING_ROUTES = [
+  "/account/founder",
+] as const;

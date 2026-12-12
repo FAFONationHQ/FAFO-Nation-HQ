@@ -33,6 +33,7 @@ vi.mock(
 
 import {
   createProductionFounderRegistrationHandler,
+  createProductionFounderPrivilegedObservationAuthority,
 } from "../../lib/foundation/founder-registration-production.ts";
 
 const origin = "https://example.invalid";
@@ -373,5 +374,81 @@ describe("production founder registration assembly", () => {
 
     expect((await handler(request())).status).toBe(503);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("production founder privileged identity continuity", () => {
+  async function verify(f, config = f.config) {
+    const { createPrivilegedSessionVerificationAuthority } =
+      await import("../../lib/foundation/privileged-session-verification.ts");
+    const { validateVerifiedSessionEvidence } =
+      await import("../../lib/foundation/verified-session-evidence.ts");
+
+    return validateVerifiedSessionEvidence(
+      credential,
+      new Date().toISOString(),
+      createPrivilegedSessionVerificationAuthority(
+        createProductionFounderPrivilegedObservationAuthority(
+          config,
+          { authorityId: "synthetic-production-mfa", authorityVersion: 1 },
+        ),
+        {
+          maximumFirstFactorAgeMs: 300000,
+          maximumSecondFactorAgeMs: 120000,
+        },
+      ),
+    );
+  }
+
+  it("resolves ordinary and privileged authentication to one identity", async () => {
+    const f = fixture();
+    expect((await f.handler(request())).status).toBe(201);
+    const ordinary = mocks.transaction.mock.calls[0][1].assertion;
+
+    f.claims.fva = [0, 0];
+    const result = await verify(f);
+
+    expect(result.status).toBe("EVIDENCE_VALID");
+    expect(result.evidence.provider).toBe(ordinary.provider);
+    expect(result.evidence.providerSubject).toBe(ordinary.providerSubject);
+    expect(Date.parse(result.evidence.freshUntil))
+      .toBeLessThanOrEqual(f.session.expireAt);
+    expect(mocks.transaction).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "missing MFA",
+    "wrong founder",
+    "revoked session",
+    "locked user",
+    "banned user",
+    "wrong issuer",
+    "invalid signature",
+  ])("denies %s", async scenario => {
+    const f = fixture();
+    f.claims.fva = [0, 0];
+
+    if (scenario === "missing MFA") f.claims.fva = [0, -1];
+    if (scenario === "wrong founder") f.claims.sub = "user_other";
+    if (scenario === "revoked session") f.session.status = "revoked";
+    if (scenario === "locked user") f.user.locked = true;
+    if (scenario === "banned user") f.user.banned = true;
+    if (scenario === "wrong issuer") f.claims.iss = "https://other.invalid";
+    if (scenario === "invalid signature") {
+      mocks.verifyToken.mockRejectedValue({
+        reason: "token-invalid-signature",
+      });
+    }
+
+    expect((await verify(f)).status).toBe("DENIED");
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects development configuration", async () => {
+    const f = fixture();
+    expect((await verify(f, {
+      ...f.config, environment: "development",
+    })).status).toBe("UNAVAILABLE");
+    expect(f.network).not.toHaveBeenCalled();
   });
 });

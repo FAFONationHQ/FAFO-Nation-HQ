@@ -6,6 +6,13 @@ import {
 } from "@clerk/backend";
 
 import type { PrismaClient } from "@prisma/client";
+import {
+  createClerkSessionObservationAuthority,
+  type ClerkObservationConfiguration,
+} from "./clerk-session-observation";
+import type {
+  PrivilegedSessionObservationAuthority,
+} from "./privileged-session-verification";
 
 import {
   createCommunityMemberDashboard,
@@ -149,6 +156,84 @@ function selectKey(keys: unknown[], kid: string) {
   };
 }
 
+
+async function createBoundProductionTransport(
+  config: FounderProductionConfiguration,
+  binding: FounderProductionBinding,
+  client: ReturnType<typeof createClerkClient>,
+  kid: string,
+) {
+  const [frontend, backend] = await Promise.all([
+    readKeys(
+      `${binding.issuer}/.well-known/jwks.json`,
+    ),
+    readKeys(
+      "https://api.clerk.com/v1/jwks",
+      config.secretKey,
+    ),
+  ]);
+
+  const front = selectKey(frontend, kid);
+  const back = selectKey(backend, kid);
+
+  if (
+    !front ||
+    !back ||
+    front.n !== back.n ||
+    front.e !== back.e
+  ) return null;
+
+  const publicKey = createPublicKey({
+    key: front,
+    format: "jwk",
+  });
+
+  if (
+    publicKey.asymmetricKeyType !== "rsa" ||
+    ![2048, 3072].includes(
+      publicKey.asymmetricKeyDetails?.modulusLength ?? 0,
+    )
+  ) return null;
+
+  let deadline = 0;
+
+  const transport = createClerkSdkTransport(
+    { verifyToken },
+    {
+      async getSession(id) {
+        const session =
+          await client.sessions.getSession(id);
+
+        if (
+          !Number.isSafeInteger(session.expireAt) ||
+          !Number.isSafeInteger(session.abandonAt)
+        ) return null;
+
+        deadline = Math.min(
+          session.expireAt,
+          session.abandonAt,
+        );
+
+        return deadline > Date.now()
+          && deadline <= 8640000000000000
+          ? session
+          : null;
+      },
+    },
+    {
+      issuer: binding.issuer,
+      authorizedParties: binding.authorizedParties,
+      jwtKey: publicKey.export({
+        type: "spki",
+        format: "pem",
+      }).toString(),
+    },
+  );
+
+
+  return { transport, getDeadline: () => deadline };
+}
+
 /**
  * Shared internal production community authentication.
  * Preserves the existing issuer, backend key correspondence,
@@ -173,72 +258,12 @@ function createBoundProductionAuthority(
         if (!kid) return denied;
 
         try {
-          const [frontend, backend] = await Promise.all([
-            readKeys(
-              `${binding.issuer}/.well-known/jwks.json`,
-            ),
-            readKeys(
-              "https://api.clerk.com/v1/jwks",
-              config.secretKey,
-            ),
-          ]);
 
-          const front = selectKey(frontend, kid);
-          const back = selectKey(backend, kid);
-
-          if (
-            !front ||
-            !back ||
-            front.n !== back.n ||
-            front.e !== back.e
-          ) return unavailable;
-
-          const publicKey = createPublicKey({
-            key: front,
-            format: "jwk",
-          });
-
-          if (
-            publicKey.asymmetricKeyType !== "rsa" ||
-            ![2048, 3072].includes(
-              publicKey.asymmetricKeyDetails?.modulusLength ?? 0,
-            )
-          ) return unavailable;
-
-          let deadline = 0;
-
-          const transport = createClerkSdkTransport(
-            { verifyToken },
-            {
-              async getSession(id) {
-                const session =
-                  await client.sessions.getSession(id);
-
-                if (
-                  !Number.isSafeInteger(session.expireAt) ||
-                  !Number.isSafeInteger(session.abandonAt)
-                ) return null;
-
-                deadline = Math.min(
-                  session.expireAt,
-                  session.abandonAt,
-                );
-
-                return deadline > Date.now()
-                  && deadline <= 8640000000000000
-                  ? session
-                  : null;
-              },
-            },
-            {
-              issuer: binding.issuer,
-              authorizedParties: binding.authorizedParties,
-              jwtKey: publicKey.export({
-                type: "spki",
-                format: "pem",
-              }).toString(),
-            },
+          const material = await createBoundProductionTransport(
+            config, binding, client, kid,
           );
+          if (!material) return unavailable;
+          const { transport } = material;
 
           const observer =
             createCommunityAuthenticationAuthority(
@@ -256,7 +281,7 @@ function createBoundProductionAuthority(
           if (result.evidence.assertion.provider !== "clerk") return denied;
 
           const freshUntil = Math.min(
-            deadline,
+            material.getDeadline(),
             Date.parse(result.evidence.freshUntil),
           );
 
@@ -392,6 +417,116 @@ export function createProductionFounderDashboardHandler(
       admission,
       binding.applicationOrigin,
     );
+  } catch {
+    return disabled;
+  }
+}
+
+
+/**
+ * Production founder MFA observation.
+ * Shares canonical identity and transport with registration.
+ * Establishes authentication evidence, never permission grants.
+ */
+export function createProductionFounderPrivilegedObservationAuthority(
+  supplied?: FounderProductionConfiguration,
+  authority?: Pick<ClerkObservationConfiguration,
+    "authorityId" | "authorityVersion">,
+): PrivilegedSessionObservationAuthority {
+  const disabled: PrivilegedSessionObservationAuthority =
+    Object.freeze({ async observe() { return unavailable; } });
+
+  try {
+    if (!supplied || !authority) return disabled;
+    const config = Object.freeze({ ...supplied });
+    const resolved = resolveFounderProductionBinding(config);
+    if (resolved.status !== "BOUND") return disabled;
+    const binding = resolved.binding;
+
+    const observationConfig = Object.freeze({
+      issuer: binding.issuer,
+      authorizedParties: binding.authorizedParties,
+      maximumTokenLifetimeSeconds: binding.maximumTokenLifetimeSeconds,
+      authorityId: authority.authorityId,
+      authorityVersion: authority.authorityVersion,
+    });
+
+    const client = createClerkClient({
+      secretKey: config.secretKey,
+      apiUrl: "https://api.clerk.com",
+      apiVersion: "v1",
+    });
+
+    return Object.freeze({
+      async observe(query) {
+        try {
+          const kid = signingKeyId(query.credential);
+          if (!kid) return denied;
+
+          const material = await createBoundProductionTransport(
+            config, binding, client, kid,
+          );
+          if (!material) return unavailable;
+
+          const founder = binding.policy.founderProviderSubject;
+          const upstream = material.transport;
+
+          const observer = createClerkSessionObservationAuthority({
+            async verifyToken(credential) {
+              const result = await upstream.verifyToken(credential);
+              if (result.status !== "VERIFIED") return result;
+              if (!record(result.claims) ||
+                  result.claims.sub !== founder) return denied;
+              return result;
+            },
+            async readSession(id) {
+              const user = await client.users.getUser(founder);
+              if (!user || user.id !== founder ||
+                  user.banned !== false || user.locked !== false) {
+                return null;
+              }
+              return upstream.readSession(id);
+            },
+          }, observationConfig);
+
+          const result = await observer.observe(query);
+          if (result.status !== "VERIFIED") return result;
+
+          if (result.session.provider !== "clerk" ||
+              result.factors.provider !== "clerk" ||
+              result.session.providerSubject !== founder ||
+              result.factors.providerSubject !== founder) return denied;
+
+          const deadline = Math.min(
+            material.getDeadline(),
+            Date.parse(result.session.freshUntil),
+          );
+
+          if (!Number.isFinite(deadline) ||
+              deadline <= Date.now() ||
+              deadline <= Date.parse(query.binding.evaluatedAt)) {
+            return denied;
+          }
+
+          const provider = binding.policy.founderProvider;
+
+          return Object.freeze({
+            status: "VERIFIED",
+            session: Object.freeze({
+              ...result.session,
+              provider,
+              freshUntil: new Date(deadline).toISOString(),
+            }),
+            factors: Object.freeze({
+              ...result.factors,
+              provider,
+            }),
+          });
+        } catch {
+          return unavailable;
+        }
+      },
+    } satisfies PrivilegedSessionObservationAuthority);
   } catch {
     return disabled;
   }

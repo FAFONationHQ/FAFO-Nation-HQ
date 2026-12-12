@@ -11,6 +11,7 @@ const manifestModule = await import(
 const {
   INTENTIONALLY_BLOCKED_ROUTES,
   PUBLIC_ROUTES,
+  PRIVATE_COMMISSIONING_ROUTES,
   SITEMAP_ROUTES,
 } = manifestModule;
 
@@ -80,7 +81,7 @@ const duplicateDeclaredRoutes = PUBLIC_ROUTES
   .map(({ path: route }) => route)
   .filter((route, index, routes) => routes.indexOf(route) !== index);
 const undeclaredImplementedRoutes = [...implementedRoutes].filter(
-  (route) => !declaredRoutes.has(route),
+  (route) => !declaredRoutes.has(route) && !PRIVATE_COMMISSIONING_ROUTES.includes(route),
 );
 const declaredButMissingRoutes = [...declaredRoutes].filter(
   (route) => !implementedRoutes.has(route),
@@ -119,7 +120,16 @@ report("Stale intentional-route blockers:", staleBlockers);
 report("Blocked routes exposed in sitemap:", blockedSitemapRoutes);
 report("Declared public routes omitted from sitemap:", missingSitemapRoutes);
 
+const privateRouteFailures = PRIVATE_COMMISSIONING_ROUTES.filter(
+  route => !implementedRoutes.has(route)
+    || declaredRoutes.has(route)
+    || sitemapRoutes.has(route)
+    || referencedRoutes.has(route),
+);
+report("Private commissioning route boundary failures:", privateRouteFailures);
+
 const failures = [
+  privateRouteFailures,
   duplicateDeclaredRoutes,
   undeclaredImplementedRoutes,
   declaredButMissingRoutes,
