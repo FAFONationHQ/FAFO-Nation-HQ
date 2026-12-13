@@ -103,3 +103,49 @@ describe("framework dashboard body boundary", () => {
     expect(f.reader.read).toHaveBeenCalledOnce();
   });
 });
+
+describe("dashboard request stream safety", () => {
+  it("rejects a stalled body before admission", async () => {
+    const f = fixture();
+    let cancelled = false;
+
+    const request = new Request(
+      origin + "/api/community/dashboard",
+      {
+        method: "POST",
+        headers: { origin },
+        body: new ReadableStream({
+          start() {},
+          cancel() { cancelled = true; },
+        }),
+        duplex: "half",
+      }
+    );
+
+    const response = await f.handler(request);
+
+    expect(response.status).toBe(400);
+    expect(cancelled).toBe(true);
+    expect(f.admission.admit).not.toHaveBeenCalled();
+    expect(f.reader.read).not.toHaveBeenCalled();
+  }, 5000);
+
+  it("rejects an aborted request before admission", async () => {
+    const f = fixture();
+    const controller = new AbortController();
+    controller.abort();
+
+    const response = await f.handler(new Request(
+      origin + "/api/community/dashboard",
+      {
+        method: "POST",
+        headers: { origin },
+        signal: controller.signal,
+      }
+    ));
+
+    expect(response.status).toBe(400);
+    expect(f.admission.admit).not.toHaveBeenCalled();
+    expect(f.reader.read).not.toHaveBeenCalled();
+  });
+});

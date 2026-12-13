@@ -114,9 +114,6 @@ async function readKeys(
     },
   });
 
-  console.warn("NRDC_DASH_TRACE JWKS_HTTP",
-    secretKey ? "BACKEND" : "FRONTEND",
-    response.status);
   if (!response.ok) throw new Error("KEYS_UNAVAILABLE");
 
   const body: unknown = await response.json();
@@ -178,14 +175,6 @@ async function createBoundProductionTransport(
 
   const front = selectKey(frontend, kid);
   const back = selectKey(backend, kid);
-
-  console.warn("NRDC_DASH_TRACE JWKS_SELECTION",
-    JSON.stringify({
-      frontend: !!front,
-      backend: !!back,
-      matching: !!front && !!back &&
-        front.n === back.n && front.e === back.e,
-    }));
 
   if (
     !front ||
@@ -266,8 +255,6 @@ function createBoundProductionAuthority(
       ): Promise<CommunityAuthenticationDecision> {
         const kid = signingKeyId(credential);
 
-        console.warn("NRDC_DASH_TRACE TOKEN_HEADER",
-          kid ? "PASS" : "DENIED");
         if (!kid) return denied;
 
         try {
@@ -275,8 +262,6 @@ function createBoundProductionAuthority(
           const material = await createBoundProductionTransport(
             config, binding, client, kid,
           );
-          console.warn("NRDC_DASH_TRACE BOUND_TRANSPORT",
-            material ? "PASS" : "UNAVAILABLE");
           if (!material) return unavailable;
           const { transport } = material;
 
@@ -291,8 +276,6 @@ function createBoundProductionAuthority(
             );
 
           const result = await observer.verify(credential);
-          console.warn("NRDC_DASH_TRACE COMMUNITY_AUTH",
-            result.status);
 
           if (result.status !== "VERIFIED") return result;
           if (result.evidence.assertion.provider !== "clerk") return denied;
@@ -319,7 +302,6 @@ function createBoundProductionAuthority(
             }),
           });
         } catch {
-          console.warn("NRDC_DASH_TRACE AUTH_EXCEPTION");
           return unavailable;
         }
       },

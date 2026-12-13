@@ -122,8 +122,6 @@ export function createCommunityMemberDashboard(
           ) return denied;
 
           const result = await authority.verify(credential);
-          console.warn("NRDC_DASH_TRACE READER_AUTH",
-            result.status);
 
           if (result.status === "UNAVAILABLE") {
             return unavailable;
@@ -181,25 +179,12 @@ export function createCommunityMemberDashboard(
 
           if (!fresh(evidence)) return denied;
 
-          console.warn("NRDC_DASH_TRACE ROW_COUNT",
-            Array.isArray(rows) ? rows.length : "INVALID");
           if (!Array.isArray(rows)) return unavailable;
 
           if (rows.length === 0) return notRegistered;
           if (rows.length !== 1) return unavailable;
 
           const row = rows[0];
-
-          console.warn("NRDC_DASH_TRACE ROW_SHAPE",
-            JSON.stringify({
-              callsignValid: typeof row.callsign === "string" &&
-                !!row.callsign.trim() && row.callsign.length <= 128,
-              numberValid: typeof row.memberNumber === "bigint" &&
-                row.memberNumber > BigInt(0),
-              dateValid: row.assignedAt instanceof Date &&
-                Number.isFinite(row.assignedAt.getTime()) &&
-                row.assignedAt.getTime() <= Date.now(),
-            }));
 
           if (
             typeof row.callsign !== "string" ||
@@ -228,21 +213,7 @@ export function createCommunityMemberDashboard(
             status: "AVAILABLE",
             dashboard,
           });
-        } catch (error) {
-          const candidate = error as {
-            code?: unknown;
-            meta?: { code?: unknown };
-          } | null;
-
-          const code = candidate?.code;
-          const sql = candidate?.meta?.code;
-
-          console.warn("NRDC_DASH_TRACE READER_EXCEPTION",
-            typeof code === "string" &&
-              /^P[0-9]{4}$/.test(code) ? code : "OTHER",
-            typeof sql === "string" &&
-              /^[0-9A-Z]{5}$/.test(sql) ? sql : "OTHER");
-
+        } catch {
           return unavailable;
         }
       },

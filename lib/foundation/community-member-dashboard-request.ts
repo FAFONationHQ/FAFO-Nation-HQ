@@ -116,7 +116,6 @@ export function createMemberDashboardRequestHandler(
         }
 
         const decision = await admission.admit();
-        console.warn("NRDC_DASH_TRACE ADMISSION", decision);
 
         if (decision === "LIMIT") {
           return respond(429, { status: "LIMITED" });
@@ -139,8 +138,6 @@ export function createMemberDashboardRequestHandler(
         const result = await reader.read(
           authorization.slice(7),
         );
-        console.warn("NRDC_DASH_TRACE DASHBOARD_RESULT",
-          result.status);
 
         if (request.signal.aborted) {
           return respond(400, { status: "DENIED" });
