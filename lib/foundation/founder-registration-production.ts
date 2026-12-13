@@ -531,3 +531,87 @@ export function createProductionFounderPrivilegedObservationAuthority(
     return disabled;
   }
 }
+
+/**
+ * Verified first factor only. Never privileged MFA evidence.
+ * Reuses production signing-key and live-session verification.
+ */
+export function createProductionFounderFirstFactorAuthority(
+  supplied?: FounderProductionConfiguration,
+) {
+  const config = supplied ? Object.freeze({ ...supplied }) : undefined;
+  const resolved = resolveFounderProductionBinding(config);
+
+  return Object.freeze({
+    async verify(credential: string) {
+      try {
+        if (!config || resolved.status !== "BOUND") return unavailable;
+        const binding = resolved.binding;
+        const kid = signingKeyId(credential);
+        if (!kid) return denied;
+
+        const client = createClerkClient({
+          secretKey: config.secretKey,
+          apiUrl: "https://api.clerk.com",
+          apiVersion: "v1",
+        });
+
+        const material = await createBoundProductionTransport(
+          config, binding, client, kid,
+        );
+        if (!material) return unavailable;
+
+        let claims: Record<string, unknown> | undefined;
+        const observer = createCommunityAuthenticationAuthority({
+          async verifyToken(value) {
+            const result = await material.transport.verifyToken(value);
+            if (result.status !== "VERIFIED") return result;
+            if (!record(result.claims) ||
+                result.claims.sub !== binding.policy.founderProviderSubject) {
+              return denied;
+            }
+            claims = result.claims;
+            return result;
+          },
+          readSession: id => material.transport.readSession(id),
+        }, {
+          getUser: id => client.users.getUser(id),
+        }, binding);
+
+        const result = await observer.verify(credential);
+        if (result.status !== "VERIFIED") return result;
+        if (!claims || typeof claims.sid !== "string" ||
+            typeof claims.iat !== "number" ||
+            !Array.isArray(claims.fva)) return denied;
+
+        const firstFactor = claims.iat * 1000 -
+          (claims.fva[0] + 1) * 60000;
+
+        const deadline = Math.min(
+          material.getDeadline(),
+          Date.parse(result.evidence.freshUntil),
+        );
+
+        if (!Number.isSafeInteger(firstFactor) ||
+            firstFactor < 0 || firstFactor > Date.now() ||
+            deadline <= Date.now() || !Number.isFinite(deadline)) {
+          return denied;
+        }
+
+        return Object.freeze({
+          status: "FIRST_FACTOR_VERIFIED" as const,
+          provider: binding.policy.founderProvider,
+          providerSubject: binding.policy.founderProviderSubject,
+          tenantId: binding.policy.tenantId,
+          sessionId: claims.sid,
+          firstFactorVerifiedAt: new Date(firstFactor).toISOString(),
+          freshUntil: new Date(deadline).toISOString(),
+          verificationReference:
+            result.evidence.assertion.verificationReference,
+        });
+      } catch {
+        return unavailable;
+      }
+    },
+  });
+}

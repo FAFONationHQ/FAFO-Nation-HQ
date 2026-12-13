@@ -7,6 +7,7 @@ import {
 } from "@clerk/nextjs";
 import { bindFounderProviderSession } from "../../lib/community/founder-provider-session";
 import { FounderAccountPanel } from "./FounderAccountPanel";
+import { FounderSecurityPanel } from "./FounderSecurityPanel";
 
 const accountPath = "/account/founder";
 
@@ -84,6 +85,9 @@ function ConnectedFounderAccount() {
   return (
     <section className="space-y-4">
       <FounderAccountPanel session={busy || failed ? null : session} />
+      {!busy && !failed && session && (
+        <FounderSecurityPanel key={session.sessionKey} session={session} />
+      )}
       <button type="button" disabled={busy} onClick={signOut}
         className="rounded border px-5 py-3 text-white">
         {busy ? "Signing out..." : "Sign Out"}

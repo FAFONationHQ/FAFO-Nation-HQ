@@ -115,6 +115,8 @@ model User {
 }
 
 model AuthenticationIdentity {
+  webAuthnCredentials FounderWebAuthnCredential[]
+  webAuthnChallenges FounderWebAuthnChallenge[]
   id                    String                       @id @default(cuid())
   memberId              String
   provider              String
@@ -134,6 +136,8 @@ model AuthenticationIdentity {
 }
 
 model TenantMembership {
+  webAuthnCredentials FounderWebAuthnCredential[]
+  webAuthnChallenges FounderWebAuthnChallenge[]
   communityNumbers CommunityMembershipNumber[]
   id                    String                 @id @default(cuid())
   memberId              String
@@ -1513,4 +1517,44 @@ model FounderRegistrationAdmission {
   scope           String   @id
   windowStartedAt DateTime @db.Timestamptz(3)
   consumed        Int
+}
+
+model FounderWebAuthnCredential {
+  id           String   @id
+  identityId   String
+  membershipId String
+  memberId     String
+  tenantId     String
+  publicKey    Bytes
+  counter      BigInt
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  lastUsedAt   DateTime? @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+
+  identity AuthenticationIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  membership TenantMembership @relation(fields: [membershipId, memberId, tenantId], references: [id, memberId, tenantId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([identityId, revokedAt])
+}
+
+model FounderWebAuthnChallenge {
+  identityId   String
+  purpose      String
+  membershipId String
+  memberId     String
+  tenantId     String
+  sessionId    String
+  challenge    String   @unique
+  createdAt    DateTime @db.Timestamptz(3)
+  expiresAt    DateTime @db.Timestamptz(3)
+  consumedAt   DateTime? @db.Timestamptz(3)
+  verifiedAt   DateTime? @db.Timestamptz(3)
+  verifiedCredentialId String?
+  firstFactorVerifiedAt DateTime? @db.Timestamptz(3)
+  verificationReference String?
+
+  identity AuthenticationIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  membership TenantMembership @relation(fields: [membershipId, memberId, tenantId], references: [id, memberId, tenantId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([identityId, purpose])
 }

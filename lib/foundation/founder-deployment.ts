@@ -72,3 +72,61 @@ export const productionCommunityAccountRoutes = Object.freeze({
   registration: (request: Request) => routes().registration(request),
   dashboard: (request: Request) => routes().dashboard(request),
 });
+
+
+import { createFounderWebAuthnService } from "./founder-webauthn-service";
+import { createFounderWebAuthnRequestHandler } from "./founder-webauthn-request";
+import { createCommunityMemberDashboardAdmission } from "./community-member-dashboard-admission";
+
+const securityClosed = createFounderWebAuthnRequestHandler();
+let securityDatabase: Readonly<{
+  url: string;
+  client: PrismaClient;
+}> | undefined;
+
+export async function productionFounderSecurity(request: Request) {
+  const deployment = readFounderDeployment();
+  const mode = process.env.NRDC_FOUNDER_SECURITY;
+
+  if (!deployment ||
+      (mode !== "ENROLLMENT" && mode !== "VERIFY_ONLY")) {
+    return securityClosed(request);
+  }
+
+  const digest = mode === "ENROLLMENT"
+    ? process.env.NRDC_FOUNDER_ENROLLMENT_DIGEST
+    : undefined;
+
+  if (mode === "ENROLLMENT" && !/^[a-f0-9]{64}$/.test(digest ?? "")) {
+    return securityClosed(request);
+  }
+
+  try {
+    if (securityDatabase &&
+        securityDatabase.url !== deployment.databaseUrl) {
+      return securityClosed(request);
+    }
+
+    securityDatabase ??= Object.freeze({
+      url: deployment.databaseUrl,
+      client: new PrismaClient({
+        datasourceUrl: deployment.databaseUrl,
+      }),
+    });
+
+    const db = securityDatabase.client;
+
+    // Rebind security policy for every request.
+    // Never retain enrollment authority across configuration changes.
+    const handler = createFounderWebAuthnRequestHandler(
+      createFounderWebAuthnService(
+        db, deployment.configuration, digest,
+      ),
+      createCommunityMemberDashboardAdmission(db),
+    );
+
+    return await handler(request);
+  } catch {
+    return securityClosed(request);
+  }
+}

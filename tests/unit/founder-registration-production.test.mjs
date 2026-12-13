@@ -452,3 +452,48 @@ describe("production founder privileged identity continuity", () => {
     expect(f.network).not.toHaveBeenCalled();
   });
 });
+
+import {
+  createProductionFounderFirstFactorAuthority,
+} from "../../lib/foundation/founder-registration-production.ts";
+
+describe("independent founder first-factor verification", () => {
+  it("recognizes genuine first-factor evidence without claiming MFA", async () => {
+    const f = fixture();
+    f.claims.fva = [0, -1];
+    const result = await createProductionFounderFirstFactorAuthority(
+      f.config,
+    ).verify(credential);
+    expect(result.status).toBe("FIRST_FACTOR_VERIFIED");
+    expect(result.sessionId).toBe(f.claims.sid);
+    expect(result.providerSubject).toBe(f.claims.sub);
+    expect(Date.parse(result.freshUntil)).toBe(f.session.expireAt);
+    expect(JSON.stringify(result)).not.toContain(credential);
+  });
+
+  it("rejects a revoked session", async () => {
+    const f = fixture();
+    f.session.status = "revoked";
+    expect((await createProductionFounderFirstFactorAuthority(
+      f.config,
+    ).verify(credential)).status).toBe("DENIED");
+  });
+
+  it("rejects a different founder", async () => {
+    const f = fixture();
+    f.claims.sub = "user_other";
+    expect((await createProductionFounderFirstFactorAuthority(
+      f.config,
+    ).verify(credential)).status).toBe("DENIED");
+  });
+
+  it("rejects invalid signatures", async () => {
+    const f = fixture();
+    mocks.verifyToken.mockRejectedValue({
+      reason: "token-invalid-signature",
+    });
+    expect((await createProductionFounderFirstFactorAuthority(
+      f.config,
+    ).verify(credential)).status).toBe("DENIED");
+  });
+});
