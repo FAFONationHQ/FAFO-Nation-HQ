@@ -72,6 +72,24 @@ export function validateCallsign(value: string): CallsignValidationResult {
     : { valid: false, normalized, issues };
 }
 
+export function formatCallsignDisplay(value: string): string | null {
+  const validated = validateCallsign(value);
+  if (!validated.valid) return null;
+
+  const display = value
+    .normalize("NFKC")
+    .trim()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-");
+
+  if (
+    !/^[A-Za-z0-9-]+$/.test(display) ||
+    normalizeCallsign(display) !== validated.callsign
+  ) return null;
+
+  return display;
+}
+
 export type TextValidationResult =
   | { valid: true; value: string | null }
   | { valid: false; issue: "TOO_LONG" | "CONTROL_CHARACTER" };

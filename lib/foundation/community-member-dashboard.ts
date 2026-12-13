@@ -147,7 +147,7 @@ export function createCommunityMemberDashboard(
 
           const rows = await prisma.$queryRaw<DashboardRow[]>`
             SELECT
-              u."callsign",
+              COALESCE(u."callsignDisplay", u."callsign") AS "callsign",
               n."memberNumber",
               n."assignedAt"
             FROM public."AuthenticationIdentity" a

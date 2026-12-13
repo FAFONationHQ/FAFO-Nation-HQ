@@ -97,6 +97,7 @@ model User {
   firstName             String?
   lastName              String?
   callsign              String?      @unique
+  callsignDisplay       String?
   phone                 String?
   status                MemberStatus
   provisioningReference String

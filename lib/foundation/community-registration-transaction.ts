@@ -4,6 +4,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   validateMemberProvisioning,
   validateCallsign,
+  formatCallsignDisplay,
   isEligibleForMemberAccount,
 } from "../domain/member";
 
@@ -104,8 +105,9 @@ export async function registerCommunityMember(
     }
 
     const callsign = validateCallsign(input.callsign);
+    const callsignDisplay = formatCallsignDisplay(input.callsign);
 
-    if (!callsign.valid) {
+    if (!callsign.valid || callsignDisplay === null) {
       return { status: "DENIED", reason: "INVALID_CALLSIGN" };
     }
 
@@ -364,6 +366,7 @@ export async function registerCommunityMember(
               status: provision.status,
               provisioningReference: provision.provisioningReference,
               callsign: callsign.callsign,
+              callsignDisplay,
               role: "MEMBER",
             },
           });
@@ -390,7 +393,7 @@ export async function registerCommunityMember(
           if (!member.callsign) {
             await tx.user.update({
               where: { id: memberId },
-              data: { callsign: callsign.callsign },
+              data: { callsign: callsign.callsign, callsignDisplay },
             });
           }
         }
