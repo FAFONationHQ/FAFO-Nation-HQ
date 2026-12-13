@@ -23,6 +23,35 @@ function respond(
   });
 }
 
+async function bodyIsEmpty(request: Request): Promise<boolean> {
+  if (request.signal.aborted || request.bodyUsed) return false;
+  if (request.body === null) return true;
+
+  const reader = request.body.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    const result = await Promise.race([
+      reader.read(),
+      new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), 2000);
+      }),
+    ]);
+
+    if (result === null || !result.done) {
+      void reader.cancel().catch(() => undefined);
+      return false;
+    }
+
+    return !request.signal.aborted;
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    reader.releaseLock();
+  }
+}
+
 function unavailable(): Response {
   return respond(503, { status: "UNAVAILABLE" });
 }
@@ -80,8 +109,8 @@ export function createMemberDashboardRequestHandler(
 
         if (
           new URL(request.url).search ||
-          request.body !== null ||
-          request.signal.aborted
+          request.signal.aborted ||
+          !(await bodyIsEmpty(request))
         ) {
           return respond(400, { status: "DENIED" });
         }
