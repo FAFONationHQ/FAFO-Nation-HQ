@@ -11,7 +11,7 @@ import { FounderSecurityPanel } from "./FounderSecurityPanel";
 
 const accountPath = "/account/founder";
 
-function ConnectedFounderAccount() {
+function ConnectedFounderAccount({ enrollmentEnabled }: { enrollmentEnabled: boolean }) {
   const auth = useAuth();
   const current = useSession();
   const clerk = useClerk();
@@ -86,7 +86,7 @@ function ConnectedFounderAccount() {
     <section className="space-y-4">
       <FounderAccountPanel session={busy || failed ? null : session} />
       {!busy && !failed && session && (
-        <FounderSecurityPanel key={session.sessionKey} session={session} />
+        <FounderSecurityPanel key={session.sessionKey} session={session} enrollmentEnabled={enrollmentEnabled} />
       )}
       <button type="button" disabled={busy} onClick={signOut}
         className="rounded border px-5 py-3 text-white">
@@ -97,8 +97,9 @@ function ConnectedFounderAccount() {
   );
 }
 
-export function FounderClerkAccount({ publishableKey }: {
+export function FounderClerkAccount({ publishableKey, enrollmentEnabled = false }: {
   publishableKey: string;
+  enrollmentEnabled?: boolean;
 }) {
   if (!publishableKey.startsWith("pk_live_")) {
     return <FounderAccountPanel session={null} />;
@@ -108,7 +109,7 @@ export function FounderClerkAccount({ publishableKey }: {
       signInForceRedirectUrl={accountPath}
       signInFallbackRedirectUrl={accountPath}
       afterSignOutUrl={accountPath}>
-      <ConnectedFounderAccount />
+      <ConnectedFounderAccount enrollmentEnabled={enrollmentEnabled} />
     </ClerkProvider>
   );
 }

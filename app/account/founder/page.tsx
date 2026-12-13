@@ -15,6 +15,12 @@ export default function FounderPage() {
   const deployment = readFounderDeployment();
   if (!deployment) notFound();
 
+  const enrollmentEnabled =
+    process.env.NRDC_FOUNDER_SECURITY === "ENROLLMENT" &&
+    /^[a-f0-9]{64}$/.test(
+      process.env.NRDC_FOUNDER_ENROLLMENT_DIGEST ?? ""
+    );
+
   return (
     <main className="min-h-screen bg-black px-5 py-16 text-white">
       <div className="mx-auto max-w-3xl space-y-8">
@@ -23,6 +29,7 @@ export default function FounderPage() {
         </h1>
         <FounderClerkAccount
           publishableKey={deployment.configuration.publishableKey}
+          enrollmentEnabled={enrollmentEnabled}
         />
       </div>
     </main>

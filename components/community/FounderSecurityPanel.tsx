@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useRef, useState } from "react";
 import {
@@ -11,7 +11,8 @@ type Purpose = "ENROLL" | "AUTHENTICATE";
 
 export function FounderSecurityPanel({
   session,
-}: { session: FounderBrowserSession }) {
+  enrollmentEnabled = false,
+}: { session: FounderBrowserSession; enrollmentEnabled?: boolean }) {
   const codeField = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -38,7 +39,7 @@ export function FounderSecurityPanel({
   }
 
   async function execute(purpose: Purpose) {
-    if (inFlight.current) return;
+    if (inFlight.current || (purpose === "ENROLL" && !enrollmentEnabled)) return;
     const code = purpose === "ENROLL"
       ? codeField.current?.value.trim()
       : undefined;
@@ -90,16 +91,20 @@ export function FounderSecurityPanel({
   return (
     <section className="mx-auto max-w-3xl space-y-4 rounded-xl border border-[#D4AF37]/40 bg-zinc-950 p-6 text-white">
       <h2 className="text-xl font-bold">Founder Security</h2>
-      <p>Enroll or verify a secure device for privileged authentication.</p>
+      <p>{enrollmentEnabled ? "Enroll or verify a secure device for privileged authentication." : "Verify your enrolled secure device for privileged authentication."}</p>
+      {enrollmentEnabled && (
       <label className="block space-y-2">
         <span>Private enrollment code</span>
         <input ref={codeField} type="password" autoComplete="off"
           maxLength={64} disabled={busy}
           className="w-full rounded border border-zinc-600 bg-black p-3" />
       </label>
+      )}
       <div className="flex flex-wrap gap-3">
-        <button type="button" className={style} disabled={busy}
-          onClick={() => execute("ENROLL")}>Enroll Secure Device</button>
+        {enrollmentEnabled && (
+          <button type="button" className={style} disabled={busy}
+            onClick={() => execute("ENROLL")}>Enroll Secure Device</button>
+        )}
         <button type="button" className={style} disabled={busy}
           onClick={() => execute("AUTHENTICATE")}>Verify Secure Device</button>
       </div>
