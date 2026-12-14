@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import Header from "./Header";
 import { InteractiveLink } from "./components/InteractiveLink";
 import LoadingScreen from "./LoadingScreen";
+import { FafoHomepageRails } from "../components/navigation/FafoHomepageRails";
 import heroBanner from "../assets/hero/FAFO_Nation_Homepage_Landscape_Banner_8K_WEB_High_Quality.webp";
 
 const WELCOME_AUDIO =
@@ -118,6 +119,10 @@ export default function HomeClient({ tickerItems }: { tickerItems: string[] }) {
             className="block h-auto w-full"
           />
         </section>
+
+        <div data-fafo-home-navigation className="w-full min-w-0 bg-black px-3 py-6 sm:px-5">
+          <FafoHomepageRails />
+        </div>
 
         <div className="flex justify-center bg-black px-5 py-4">
           <InteractiveLink
