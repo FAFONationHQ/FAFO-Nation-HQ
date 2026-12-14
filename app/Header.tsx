@@ -164,7 +164,7 @@ export default function Header() {
               <Image src={primaryLogo} alt="" width={76} height={76} className="h-[76px] w-[76px] object-contain" />
               <div>
                 <div className="font-fafo-display text-3xl leading-none tracking-wide text-white">
-                  <Image src={officialWordmark} alt="FAFO Nation™" sizes="260px" className="fafo-official-wordmark" />
+                  <span className="fafo-wordmark-glint"><Image src={officialWordmark} alt="FAFO Nation™" sizes="260px" className="fafo-official-wordmark" /></span>
                 </div>
                 <div className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#D4AF37]">
                   More Than a Name. A Warning.
@@ -268,7 +268,7 @@ export default function Header() {
               <span className="flex items-center gap-2">
                 <Image src={primaryLogo} alt="" width={40} height={40} className="h-10 w-10 object-contain" />
                 <span className="block">
-                  <Image src={officialWordmark} alt="FAFO Nation™" sizes="210px" className="fafo-official-wordmark-mobile" />
+                  <span className="fafo-wordmark-glint"><Image src={officialWordmark} alt="FAFO Nation™" sizes="210px" className="fafo-official-wordmark-mobile" /></span>
                   <span className="fafo-mobile-slogan block">More Than a Name. A Warning.</span>
                 </span>
               </span>

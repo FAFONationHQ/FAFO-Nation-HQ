@@ -647,3 +647,84 @@ header nav[aria-label="Mobile navigation"] button > span:last-child {
   color: #BFC4CA;
   text-shadow: 0 1px 1px #555;
 }
+
+
+/* FAFO OWNER-APPROVED METALLIC WORDMARK LIGHT SWEEP */
+.fafo-wordmark-glint {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  isolation: isolate;
+}
+
+.fafo-wordmark-glint::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mask-image: url("/assets/branding/logos/fafo-nation-header-wordmark.png");
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  mask-mode: alpha;
+  background-image: linear-gradient(
+    115deg,
+    transparent 42%,
+    rgba(255,255,255,0.12) 47%,
+    rgba(255,255,255,0.65) 50%,
+    rgba(255,255,255,0.12) 53%,
+    transparent 58%
+  );
+  background-size: 300% 100%;
+  background-position: 100% 50%;
+  animation: fafo-wordmark-light-sweep 14s linear infinite;
+}
+
+@keyframes fafo-wordmark-light-sweep {
+  0% { background-position: 100% 50%; opacity: 0; }
+  0.5% { opacity: 1; }
+  10% { opacity: 1; }
+  10.714% { background-position: 0% 50%; opacity: 0; }
+  100% { background-position: 0% 50%; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fafo-wordmark-glint::after {
+    display: none;
+    animation: none;
+  }
+}
+
+
+/* FAFO GLOBAL METALLIC HEADINGS V1 */
+main :is(h1, h2, h3):not(.sr-only):not(.fafo-heading-preserve) {
+  color: #D8DCE2;
+}
+
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  main :is(h1, h2, h3):not(.sr-only):not(.fafo-heading-preserve) {
+    background-image: linear-gradient(
+      180deg,
+      #FFFFFF 0%,
+      #E5E8EC 30%,
+      #A8AFB9 48%,
+      #DCE1E7 53%,
+      #B8C0CA 78%,
+      #F1F3F5 100%
+    );
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  main :is(h1, h2, h3):not(.sr-only) > :is(span, strong, em) {
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+@media (forced-colors: active) {
+  main :is(h1, h2, h3) {
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
