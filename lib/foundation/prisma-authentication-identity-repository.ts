@@ -16,7 +16,7 @@ import {
 
 type IdentityRow = NonNullable<Awaited<ReturnType<PrismaClient["authenticationIdentity"]["findUnique"]>>>;
 
-function record(row: IdentityRow): AuthenticationIdentityRecord {
+function record(row: Pick<IdentityRow, "id" | "memberId" | "provider" | "providerSubject" | "status" | "verifiedAt" | "verificationReference" | "revokedAt" | "revocationReason" | "createdAt" | "updatedAt">): AuthenticationIdentityRecord {
   return {
     id: row.id,
     memberId: row.memberId,
@@ -67,7 +67,7 @@ export class PrismaAuthenticationIdentityRepository implements AuthenticationIde
     } catch {
       return { established: false, reason: "INVALID_MAPPING" };
     }
-    const row = await this.prisma.authenticationIdentity.findUnique({ where: { provider_providerSubject: key } });
+    const row = await this.prisma.authenticationIdentity.findUnique({ where: { provider_providerSubject: key }, select: { id: true, memberId: true, provider: true, providerSubject: true, status: true, verifiedAt: true, verificationReference: true, revokedAt: true, revocationReason: true, createdAt: true, updatedAt: true } });
     return authenticationIdentityDecision(row ? record(row) : null);
   }
 

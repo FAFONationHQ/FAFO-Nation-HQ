@@ -11,7 +11,7 @@ import {
 
 type MemberRow = NonNullable<Awaited<ReturnType<PrismaClient["user"]["findUnique"]>>>;
 
-function record(row: MemberRow): CanonicalMemberRecord {
+function record(row: Pick<MemberRow, "id" | "status" | "provisioningReference" | "suspensionEffectiveAt" | "suspensionReason" | "createdAt" | "updatedAt">): CanonicalMemberRecord {
   return {
     id: row.id,
     status: row.status,
@@ -48,7 +48,7 @@ export class PrismaMemberRepository implements MemberRepository {
   }
 
   async read(memberId: string): Promise<CanonicalMemberRecord | null> {
-    const row = await this.prisma.user.findUnique({ where: { id: canonicalMemberId(memberId) } });
+    const row = await this.prisma.user.findUnique({ where: { id: canonicalMemberId(memberId) }, select: { id: true, status: true, provisioningReference: true, suspensionEffectiveAt: true, suspensionReason: true, createdAt: true, updatedAt: true } });
     return row ? record(row) : null;
   }
 

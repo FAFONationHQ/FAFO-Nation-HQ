@@ -131,7 +131,17 @@ implements TenantPermissionAuthority {
       // No global role or membership-derived permission inference.
       const rows = await this.#client.$queryRaw<AuthorityRow[]>`
         SELECT
-          g.*,
+          g."id",
+          g."tenantId",
+          g."memberId",
+          g."membershipId",
+          g."permission",
+          g."state",
+          g."version",
+          g."issuedAt",
+          g."issuanceReference",
+          g."revokedAt",
+          g."revocationReference",
           u."status"::text AS "memberStatus",
           t."status"::text AS "tenantStatus",
           m."status"::text AS "membershipStatus",

@@ -14,7 +14,7 @@ import {
 
 type TenantMembershipRow = NonNullable<Awaited<ReturnType<PrismaClient["tenantMembership"]["findUnique"]>>>;
 
-function record(row: TenantMembershipRow): TenantMembershipRecord {
+function record(row: Pick<TenantMembershipRow, "id" | "memberId" | "tenantId" | "status" | "provisioningReference" | "suspensionEffectiveAt" | "suspensionReason" | "createdAt" | "updatedAt">): TenantMembershipRecord {
   return {
     id: row.id, memberId: row.memberId, tenantId: row.tenantId, status: row.status,
     provisioningReference: row.provisioningReference,
@@ -47,7 +47,7 @@ export class PrismaTenantMembershipRepository implements TenantMembershipReposit
   }
 
   async read(memberId: string, tenantId: string): Promise<TenantMembershipRecord | null> {
-    const row = await this.prisma.tenantMembership.findUnique({ where: { memberId_tenantId: { memberId: canonicalMemberId(memberId), tenantId: canonicalTenantId(tenantId) } } });
+    const row = await this.prisma.tenantMembership.findUnique({ where: { memberId_tenantId: { memberId: canonicalMemberId(memberId), tenantId: canonicalTenantId(tenantId) } }, select: { id: true, memberId: true, tenantId: true, status: true, provisioningReference: true, suspensionEffectiveAt: true, suspensionReason: true, createdAt: true, updatedAt: true } });
     return row ? record(row) : null;
   }
 

@@ -1,0 +1,42 @@
+﻿{
+    "version":  1,
+    "status":  "CANDIDATE_NOT_COMMISSIONED",
+    "activation":  "DISABLED",
+    "tenant":  "fafo-nation",
+    "issuer":  "https://clerk.fafonationhq.com",
+    "origin":  "https://www.fafonationhq.com",
+    "rpId":  "www.fafonationhq.com",
+    "migration":  48,
+    "databaseTransport":  {
+                              "direct":  true,
+                              "sslaccept":  "strict",
+                              "schema":  "public",
+                              "sslmode":  "require",
+                              "channel_binding":  "require"
+                          },
+    "proposedRoles":  {
+                          "executionOwner":  "fafo_admin_execution_owner",
+                          "issuer":  "fafo_admin_proof_issuer",
+                          "administrator":  "fafo_admin_runtime",
+                          "reader":  "fafo_admin_authority_reader",
+                          "proofOwner":  "fafo_admin_proof_owner"
+                      },
+    "existingFounderRole":  "fafo_founder_runtime",
+    "proposedEnvironment":  {
+                                "issuer":  "NRDC_ADMIN_ISSUER_DATABASE_URL",
+                                "administrator":  "NRDC_ADMIN_RUNTIME_DATABASE_URL",
+                                "reader":  "NRDC_ADMIN_READER_DATABASE_URL"
+                            },
+    "authentication":  {
+                           "secondFactorMaximumMs":  120000,
+                           "singleUse":  true,
+                           "operationMaximumMs":  30000,
+                           "firstFactorMaximumMs":  300000
+                       },
+    "acceptanceEvidence":  "C:\\Users\\fafon\\AppData\\Local\\NRDC-Engineering-Recovery\\ENG-02F-D2I\\FINAL-PACKAGES\\02-INTEGRATE\\ACCEPTANCE-20261215-024520-634\\report.txt",
+    "runtimeSHA256":  "35235A01984D9F9760A0FA89D5B235CB32AA10B83BF2E8C1B6CA0597D2EF0937",
+    "liveProviderVerified":  false,
+    "physicalAuthenticatorVerified":  false,
+    "productionRolesProvisioned":  false,
+    "productionActivated":  false
+}

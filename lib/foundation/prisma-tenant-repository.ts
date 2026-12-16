@@ -4,7 +4,7 @@ import { canonicalTenantId, type ChangeTenantStatusInput, type ProvisionTenantIn
 
 type TenantRow = NonNullable<Awaited<ReturnType<PrismaClient["tenant"]["findUnique"]>>>;
 
-function record(row: TenantRow): TenantRecord {
+function record(row: Pick<TenantRow, "id" | "status" | "provisioningReference" | "suspensionEffectiveAt" | "suspensionReason" | "createdAt" | "updatedAt">): TenantRecord {
   return { id: row.id, status: row.status, provisioningReference: row.provisioningReference,
     ...(row.suspensionEffectiveAt ? { suspensionEffectiveAt: row.suspensionEffectiveAt.toISOString() } : {}),
     ...(row.suspensionReason ? { suspensionReason: row.suspensionReason } : {}),
@@ -30,7 +30,7 @@ export class PrismaTenantRepository implements TenantRepository {
   }
 
   async read(tenantId: string): Promise<TenantRecord | null> {
-    const row = await this.prisma.tenant.findUnique({ where: { id: canonicalTenantId(tenantId) } });
+    const row = await this.prisma.tenant.findUnique({ where: { id: canonicalTenantId(tenantId) }, select: { id: true, status: true, provisioningReference: true, suspensionEffectiveAt: true, suspensionReason: true, createdAt: true, updatedAt: true } });
     return row ? record(row) : null;
   }
 
