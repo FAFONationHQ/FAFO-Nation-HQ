@@ -30,17 +30,29 @@ import {
 } from "../../lib/foundation/restricted-administrator-policy.ts";
 
 import {
+  createPrivateAdministratorRuntime,
   createTrustedProtectedAdministratorIssuerService,
 } from "../../lib/foundation/privileged-administrator-composition.ts";
+import { InternalAdministratorPermissionTransactionOwner } from
+  "../../lib/foundation/administrator-permission-transaction-owner.ts";
 
 import {
   resolveAdministratorExecutionEvidence,
 } from "../../lib/foundation/administrator-execution-evidence.ts";
 
 const mock = vi.hoisted(() => ({
+  terminal: { isTTY: true, fd: 2 },
+  write: vi.fn(),
   query: vi.fn(),
   transaction: vi.fn(),
   disconnect: vi.fn(),
+}));
+
+vi.mock("node:process", async original => ({
+  ...await original(), stderr: mock.terminal,
+}));
+vi.mock("node:fs", async original => ({
+  ...await original(), writeSync: mock.write,
 }));
 
 vi.mock("@prisma/client", async (importOriginal) => {
@@ -530,7 +542,104 @@ function administratorFixture() {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
+    mock.terminal.isTTY = true;
     vi.unstubAllEnvs();
+  });
+
+  d17Describe("private owner confirmation", () => {
+    async function session() {
+      const url = role => configuration.databaseUrl.replace("nrdc_d23_issuer", role);
+      const admitted = role => [{
+        role, session: role, database: new URL(url(role)).pathname.slice(1),
+        oid: "12345", host: "127.0.0.1", port: 60033, restricted: true,
+        read_only: true, no_schema_create: true, no_protected_access: true,
+        no_protected_rpc: true, no_authority_mutation: true, row_policies_enabled: true,
+        protected_rpc: true, no_direct_authority: true, settings_ok: true,
+      }];
+      mock.query
+        .mockResolvedValueOnce(admitted("nrdc_d48_authority_reader"))
+        .mockResolvedValueOnce(admitted("nrdc_d23_issuer"))
+        .mockResolvedValueOnce(admitted("nrdc_d23_administrator"));
+      mock.write.mockImplementation((_fd, bytes) => bytes.length);
+      const execute = vi.spyOn(InternalAdministratorPermissionTransactionOwner.prototype,
+        "executeObserved").mockResolvedValue({ status: "COMMITTED" });
+      const runtime = await createPrivateAdministratorRuntime({
+        mode: "ISOLATED_LAB", databaseOid: configuration.databaseOid,
+        readerDatabaseUrl: url("nrdc_d48_authority_reader"),
+        issuerDatabaseUrl: configuration.databaseUrl,
+        administratorDatabaseUrl: url("nrdc_d23_administrator"),
+      }, {});
+      const { options } = await begin(runtime);
+      const assertion = candidate.signedAssertion(options.challenge);
+      const confirm = (request = operation) => runtime.confirm(
+        request, authentication, options.challenge, assertion,
+      );
+      return { runtime, execute, confirm };
+    }
+
+    const output = () => mock.write.mock.calls.map(([, bytes]) => bytes.toString()).join("");
+
+    d17It.each([
+      "COMMITTED", "COMMITTED_DEADLINE_UNCONFIRMED", "TRANSACTION_UNCONFIRMED",
+      "DENIED", "INVALID", "STALE", "UNAVAILABLE", "UNKNOWN", "THROWN",
+    ])("reports %s and consumes the runtime once", async status => {
+      const { runtime, execute, confirm } = await session();
+      if (status === "THROWN") execute.mockRejectedValue(new Error(authentication));
+      else execute.mockResolvedValue({ status });
+      const pending = confirm();
+      d17Expect((await confirm()).status).toBe("UNAVAILABLE");
+      const expected = ["UNKNOWN", "THROWN"].includes(status)
+        ? "TRANSACTION_UNCONFIRMED" : status;
+      const uncertain = expected.endsWith("UNCONFIRMED");
+      d17Expect(await pending).toEqual({ status: expected, ownerActionRequired: uncertain });
+      d17Expect(await begin(runtime)).toBeNull();
+      d17Expect((await confirm()).status).toBe("UNAVAILABLE");
+      d17Expect(persists).toBe(1);
+      d17Expect(execute).toHaveBeenCalledTimes(1);
+      const [request, credential, proof] = execute.mock.calls[0];
+      d17Expect(request).toEqual(operation);
+      d17Expect(credential).toBe(authentication);
+      d17Expect(mock.write.mock.invocationCallOrder[2]).toBeLessThan(execute.mock.invocationCallOrder[0]);
+      for (const id of [operation.operationId, operation.grantId, proof.proofId, expected + "."]) {
+        d17Expect(output()).toContain(id);
+      }
+      if (uncertain) d17Expect(output()).toContain("DO NOT RETRY");
+      d17Expect(output()).not.toContain(proof.secret);
+      d17Expect(output()).not.toContain(authentication);
+      d17Expect(await runtime.close()).toBe(true);
+    });
+
+    d17It("blocks proof issuance without a terminal", async () => {
+      const { runtime, execute, confirm } = await session();
+      mock.terminal.isTTY = false;
+      await d17Expect(confirm()).rejects.toThrow("OWNER_INTERACTIVE_TERMINAL_REQUIRED");
+      d17Expect(persists).toBe(0);
+      d17Expect(execute).not.toHaveBeenCalled();
+      await runtime.close();
+    });
+
+    d17It("rejects a substituted operation before proof persistence", async () => {
+      const { runtime, execute, confirm } = await session();
+      d17Expect((await confirm({ ...operation, operationId: "different" })).status).toBe("UNAVAILABLE");
+      d17Expect(persists).toBe(0);
+      d17Expect(execute).not.toHaveBeenCalled();
+      await runtime.close();
+    });
+
+    d17It("cannot resume after losing the terminal during execution", async () => {
+      const { runtime, execute, confirm } = await session();
+      execute.mockImplementation(async () => {
+        mock.terminal.isTTY = false;
+        return { status: "COMMITTED" };
+      });
+      await d17Expect(confirm()).rejects.toThrow("OWNER_INTERACTIVE_TERMINAL_REQUIRED");
+      d17Expect(output()).toContain("If interrupted, reconcile");
+      d17Expect(output()).not.toContain("COMMITTED");
+      d17Expect((await confirm()).status).toBe("UNAVAILABLE");
+      d17Expect(execute).toHaveBeenCalledTimes(1);
+      await runtime.close();
+    });
   });
 
   d17It("trusted facade exposes only begin issue and close", async () => {

@@ -1,5 +1,6 @@
 import { writeSync } from "node:fs";
 import { stderr } from "node:process";
+import type { AdministratorPermissionOperation } from "./administrator-permission-operation";
 
 import {
   commissionInitialAdministrator,
@@ -50,6 +51,18 @@ function display(message: string): void {
   }
 }
 
+export function displayOwnerOperation(operation: AdministratorPermissionOperation) {
+  const { tenantId, memberId, membershipId, permission, grantId, operationId, action } = operation;
+  display("OWNER RECONCILIATION " + JSON.stringify({
+    tenantId, memberId, membershipId, permission, grantId, operationId, action,
+  }));
+}
+
+export function displayOwnerProof(proofId: string) {
+  if (!/^[a-f0-9]{64}$/.test(proofId)) throw new Error("INVALID_PROOF_ID");
+  display("OWNER RECONCILIATION proofId=" + proofId);
+}
+
 /**
  * Private interactive owner caller.
  * The supplied operation remains subject to its existing security
@@ -63,7 +76,8 @@ async function executeOnce(
   // A disconnected terminal must never cause an automatic retry.
   display(
     "OWNER OPERATION STARTING. If interrupted, reconcile durable " +
-    "evidence before authorizing any further action."
+    "evidence independently before any further mutation. " +
+    "Retain identifiers. Corrective actions require fresh authorization."
   );
 
   let status: Disposition;
@@ -83,7 +97,7 @@ async function executeOnce(
       display(
         "OWNER ACTION REQUIRED: TRANSACTION_UNCONFIRMED. " +
         "Commit or rollback is not established. DO NOT RETRY. " +
-        "Reconcile the exact grant, proof and audit evidence."
+        "Stop mutations until independent durable reconciliation of grant, proof and audit."
       );
       break;
 
@@ -91,7 +105,7 @@ async function executeOnce(
       display(
         "OWNER ACTION REQUIRED: COMMITTED_DEADLINE_UNCONFIRMED. " +
         "Commit acknowledged; timeliness unconfirmed. DO NOT RETRY. " +
-        "Review durable evidence before corrective action."
+        "Stop mutations until independent durable reconciliation of grant, proof and audit."
       );
       break;
 

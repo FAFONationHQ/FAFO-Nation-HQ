@@ -1,6 +1,12 @@
 import { awaitReceiptClock } from "./administrator-operation-webauthn";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
+import { prepareAdministratorPermissionOperation } from "./administrator-permission-operation";
+import {
+  displayOwnerOperation,
+  displayOwnerProof,
+  runOwnerProtectedConfirmation,
+} from "./administrator-owner-operator";
 
 import { PrismaAuthenticationIdentityRepository } from "./prisma-authentication-identity-repository";
 import { PrismaMemberRepository } from "./prisma-member-repository";
@@ -1516,6 +1522,43 @@ export async function createPrivateAdministratorRuntime(
 
     let closed = false;
     let closing: Promise<boolean> | undefined;
+    let attempted = false;
+
+    // Only the terminal-gated facade below can reach this capability.
+    const protectedConfirmation = {
+      async confirm(
+        suppliedOperation: unknown,
+        suppliedCredential: unknown,
+        challenge: unknown,
+        response: unknown,
+      ) {
+        if (closed || !protectedDiagnosticEnvironmentSafe()) {
+          return { status: "UNAVAILABLE" };
+        }
+        const prepared = prepareAdministratorPermissionOperation(suppliedOperation);
+        if (prepared.status !== "PREPARED") {
+          return { status: prepared.status === "RESTRICTED_PERMISSION" ? "DENIED" : "INVALID" };
+        }
+        const { operation } = prepared;
+        displayOwnerOperation(operation);
+        const credential = structuredClone(suppliedCredential);
+        const proof = await activeIssuer.issue(
+          operation,credential,challenge,response,
+        );
+        if (
+          !proof
+          || proof.status !== "PROOF_PERSISTED"
+          || closed
+          || !protectedDiagnosticEnvironmentSafe()
+        ) return { status: "UNAVAILABLE" };
+
+        displayOwnerProof(proof.proofId);
+        return activeAdministrator.execute(operation, credential, {
+          proofId: proof.proofId,
+          secret: proof.secret,
+        });
+      },
+    };
 
     const runtime = Object.freeze({
       async begin(
@@ -1523,7 +1566,7 @@ export async function createPrivateAdministratorRuntime(
         credential: unknown,
         credentialId: unknown,
       ) {
-        if (closed || !protectedDiagnosticEnvironmentSafe()) {
+        if (attempted || closed || !protectedDiagnosticEnvironmentSafe()) {
           return null;
         }
 
@@ -1538,52 +1581,14 @@ export async function createPrivateAdministratorRuntime(
         challenge: unknown,
         response: unknown,
       ) {
-        if (closed || !protectedDiagnosticEnvironmentSafe()) {
-          return Object.freeze({
-            status: "UNAVAILABLE" as const,
-          });
+        // Consume before the first await, including on terminal loss.
+        if (attempted || closed) {
+          return Object.freeze({ status: "UNAVAILABLE" as const });
         }
-
-        try {
-          const operation = structuredClone(suppliedOperation);
-          const credential = structuredClone(suppliedCredential);
-
-          const proof = await activeIssuer.issue(
-            operation,credential,challenge,response,
-          );
-
-          if (
-            !proof
-            || proof.status !== "PROOF_PERSISTED"
-            || closed
-            || !protectedDiagnosticEnvironmentSafe()
-          ) {
-            return Object.freeze({
-              status: "UNAVAILABLE" as const,
-            });
-          }
-
-          const result = await activeAdministrator.execute(
-            operation,
-            credential,
-            {
-              proofId: proof.proofId,
-              secret: proof.secret,
-            },
-          );
-
-          // The proof secret remains server-side.
-          // Only the execution disposition crosses this facade.
-          // Uncertain execution is never automatically retried.
-          return Object.freeze({
-            status: result.status,
-          });
-
-        } catch {
-          return Object.freeze({
-            status: "TRANSACTION_UNCONFIRMED" as const,
-          });
-        }
+        attempted = true;
+        return runOwnerProtectedConfirmation(
+          protectedConfirmation, suppliedOperation, suppliedCredential, challenge, response,
+        );
       },
 
       close(): Promise<boolean> {
