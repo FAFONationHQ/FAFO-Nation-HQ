@@ -1,3 +1,9 @@
+import { assessAdministratorProductionAcl } from "./administrator-production-acl";
+import type { AdministratorProductionRole } from "./administrator-production-binding";
+import {
+  inspectAdministratorProductionTransaction,
+} from "./administrator-production-guard";
+
 import { awaitReceiptClock } from "./administrator-operation-webauthn";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
@@ -1623,5 +1629,36 @@ export async function createPrivateAdministratorRuntime(
         ...(reader ? [reader.$disconnect()] : []),
       ]);
     }
+  }
+}
+
+/**
+ * Production admission candidate for trusted internal composition.
+ *
+ * Session admission is necessary but not sufficient for execution.
+ * This adapter does not open connections, authorize operations,
+ * expose credentials or activate production.
+ */
+export async function requireProductionAdministratorTransaction(
+  transaction: Prisma.TransactionClient,
+  role: AdministratorProductionRole,
+): Promise<void> {
+  if (!protectedDiagnosticEnvironmentSafe()) {
+    throw new Error("PROTECTED_CLIENT_ADMISSION_REJECTED");
+  }
+
+  const admission =
+    await inspectAdministratorProductionTransaction(
+      transaction,
+      role,
+    );
+
+  if (
+    admission.admitted !== true
+    || !protectedDiagnosticEnvironmentSafe()
+    || !(await assessAdministratorProductionAcl(transaction, role))
+    || !protectedDiagnosticEnvironmentSafe()
+  ) {
+    throw new Error("PROTECTED_CLIENT_ADMISSION_REJECTED");
   }
 }

@@ -656,7 +656,7 @@ export class InternalAdministratorPermissionTransactionOwner {
               await guard(tx);
               return observe(tx);
             },
-            { maxWait: 1000, timeout: 3000 },
+            { isolationLevel: "Serializable", maxWait: 1000, timeout: 3000 },
           )
         : await observe(this.client);
 
